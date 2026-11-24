@@ -380,4 +380,29 @@ test("reset_decks removes a started announcement by id and skips its deck before
   );
   const reset = script.slice(script.indexOf('  "reset_decks",'), script.indexOf("# palazzo.mark_ending"));
   assert.match(reset, /fun \(_\) ->\n    begin\n      take_started_next\(\)\n      ignore\(drop_next\("flushed"\)\)/);
+
+// gaulatti/palazzo#66: a song command prepares its song while the song on air keeps playing, then cuts to it; a
+// queue flush (a stop, a clear) cancels a command still preparing, and a newer command wins over an older one.
+test("prepares a commanded song before cutting the song on air", () => {
+  const script = buildLiquidsoapScript({
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "fixture-password",
+    mount: "/stream",
+    streamName: "Palazzo",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+  });
+  assert.match(script, /usage="command_song <prepare limit seconds> <uri>"/);
+  assert.match(script, /command_generation = ref\(0\)/);
+  assert.match(
+    script,
+    /"flush_and_skip",\n    fun \(_\) ->\n      try\n        command_generation := command_generation\(\) \+ 1/,
+  );
+  assert.match(script, /ok = request\.resolve\(timeout=limit, r\)\n              if command_generation\(\) == generation then/);
+  assert.match(script, /cut_to_command\(r, "ready"\)/);
+  assert.match(script, /if time\(\) - since >= limit - 0\.5 then "fallback" else "failed" end/);
+  assert.match(script, /songs_queue\.set_queue\(\[\]\)\n    songs_queue\.skip\(\)\n    songs_queue\.push\(r\)/);
+  assert.match(script, /event_type="command_prepare"/);
 });
