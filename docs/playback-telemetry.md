@@ -42,6 +42,19 @@ Alcantara's rotation watchdog (gaulatti/alcantara#230), checks `live.onAir`
 first. It comes from Liquidsoap's own readiness of the raw input
 (`source.is_ready(live_input)`), the same signal that holds the filler off.
 
+Live input changes also arrive as events, so a client never has to wait for a
+snapshot (gaulatti/palazzo#70):
+
+- `live.changed` with `{ "onAir": true | false }` is emitted at the poll that
+  sees each transition, within about 100 ms of the change. A reading that
+  repeats the last one emits nothing. An instance that starts with live input
+  already on air emits `{ "onAir": true }` at its first poll.
+- `heartbeat` carries `liveOnAir` with the current reading, every ten seconds.
+
+The snapshot's `live.onAir` is unchanged. Both additions are new; existing
+events and fields keep their shape, and a consumer that does not know
+`live.changed` ignores it.
+
 ## Capabilities
 
 `capabilities` in the playback state lists what this Palazzo supports beyond

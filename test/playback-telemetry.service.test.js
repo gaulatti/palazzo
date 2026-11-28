@@ -539,6 +539,73 @@ test('reports whether the live input is on the air (gaulatti/palazzo#48)', () =>
   assert.deepEqual(telemetry.getState().live, { onAir: false });
 });
 
+// gaulatti/palazzo#70: live input changes are events, and every heartbeat carries the current reading.
+test('emits live.changed on each live transition and carries liveOnAir on every heartbeat', () => {
+  const telemetry = service();
+  telemetry.setLiquidsoapRunning(true);
+  const changes = () => telemetry.replay.filter((event) => event.type === 'live.changed');
+  const heartbeats = () => telemetry.replay.filter((event) => event.type === 'heartbeat');
+
+  // Off from the start is not a transition.
+  telemetry.apply(snapshot({ playing: false, live_on_air: false }), []);
+  assert.equal(changes().length, 0);
+
+  telemetry.apply(snapshot({ liquidsoap_sequence: 2, playing: false, live_on_air: true }), []);
+  assert.deepEqual(changes().map((event) => event.data), [{ onAir: true }]);
+
+  // A repeated reading is not a new transition.
+  telemetry.apply(snapshot({ liquidsoap_sequence: 3, playing: false, live_on_air: true }), []);
+  assert.equal(changes().length, 1);
+
+  telemetry.apply(snapshot({ liquidsoap_sequence: 4, playing: false, live_on_air: false }), []);
+  assert.deepEqual(changes().map((event) => event.data), [{ onAir: true }, { onAir: false }]);
+
+  // A heartbeat is due every ten seconds: force one while live is on.
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ liquidsoap_sequence: 5, playing: false, live_on_air: true }), []);
+  assert.equal(heartbeats().at(-1).data.liveOnAir, true);
+  assert.deepEqual(telemetry.getState().live, { onAir: true });
+
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ liquidsoap_sequence: 6, playing: false, live_on_air: false }), []);
+  assert.equal(heartbeats().at(-1).data.liveOnAir, false);
+  telemetry.shutdown();
+});
+
+// gaulatti/palazzo#70 review: the first reading, and a reading across a disconnect.
+test('reports live input already on at the first poll, and the heartbeat carries it', () => {
+  const telemetry = service();
+  telemetry.setLiquidsoapRunning(true);
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ playing: false, live_on_air: true }), []);
+  const changes = telemetry.replay.filter((event) => event.type === 'live.changed');
+  assert.deepEqual(changes.map((event) => event.data), [{ onAir: true }]);
+  const beat = telemetry.replay.filter((event) => event.type === 'heartbeat').at(-1);
+  assert.equal(beat.data.liveOnAir, true);
+  telemetry.shutdown();
+});
+
+test('reads live input across a disconnect and reconnect: one event for the change, none for a repeat', () => {
+  const telemetry = service();
+  telemetry.setLiquidsoapRunning(true);
+  telemetry.apply(snapshot({ playing: false, live_on_air: true }), []);
+  telemetry.markDisconnected();
+  assert.equal(telemetry.getState().live.onAir, true, 'a disconnect keeps the last reading');
+
+  // Reconnect with live input now off: the change is reported once, on reconnect.
+  telemetry.apply(snapshot({ liquidsoap_sequence: 2, playing: false, live_on_air: false }), []);
+  const changes = telemetry.replay.filter((event) => event.type === 'live.changed');
+  assert.deepEqual(changes.map((event) => event.data), [{ onAir: true }, { onAir: false }]);
+
+  // A further reconnect with the same reading emits nothing new.
+  telemetry.markDisconnected();
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ liquidsoap_sequence: 3, playing: false, live_on_air: false }), []);
+  assert.equal(telemetry.replay.filter((event) => event.type === 'live.changed').length, 2);
+  assert.equal(telemetry.replay.filter((event) => event.type === 'heartbeat').at(-1).data.liveOnAir, false);
+  telemetry.shutdown();
+});
+
 // gaulatti/palazzo#49: the silence at each song change, on Liquidsoap's clock, by how the next song came.
 test('measures the gap at each song change by handoff, counting an announced start under the end as no gap', async () => {
   const telemetry = service();
