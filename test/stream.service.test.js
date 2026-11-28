@@ -675,4 +675,29 @@ test('measures a replaced instant again on the play after its content changes, a
   assert.equal(probes, 2);
   await service.playInstant({ url: `${base}?sig=e` });
   assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+
+// gaulatti/palazzo#69: a scoped stop stops only the playback named, and only while it is on air.
+test('a scoped song stop stops the playback on air, never another, and an unscoped one still stops the song on air', async () => {
+  const { service, commands, telemetry } = streamService();
+  let onAir = 'p1';
+  telemetry.currentSong = () => (onAir ? { playbackRequestId: onAir } : null);
+
+  assert.equal(await service.stopSong('p1'), true);
+  assert.equal(commands.filter((command) => command === 'songs.flush_and_skip').length, 1);
+
+  // A late duplicate from a playback that already ended stops nothing: the song now on air is p2.
+  onAir = 'p2';
+  commands.length = 0;
+  assert.equal(await service.stopSong('p1'), false);
+  assert.deepEqual(commands, []);
+
+  // Nothing on air: a scoped stop changes nothing.
+  onAir = null;
+  assert.equal(await service.stopSong('p2'), false);
+  assert.deepEqual(commands, []);
+
+  // Unscoped: stops whatever is on air, as before.
+  onAir = 'p3';
+  assert.equal(await service.stopSong(), true);
+  assert.deepEqual(commands.filter((command) => command === 'songs.flush_and_skip'), ['songs.flush_and_skip']);
 });

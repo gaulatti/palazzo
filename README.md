@@ -35,7 +35,7 @@ All endpoints at a glance:
 | `PUT`  | `/v1/programs/:programId/fillers/:version`              | Prepare immutable local radio filler from private Alcantara input |
 | `GET`  | `/v1/programs/:programId/fillers/:version`              | Read filler readiness without exposing signed source data |
 | `POST` | `/v1/programs/:programId/playback/song`                 | Atomic song plus optional intro                           |
-| `POST` | `/v1/programs/:programId/playback/song/stop`            | Stop the song queue                                       |
+| `POST` | `/v1/programs/:programId/playback/song/stop`            | Stop the song queue. With body `{playbackId}`, stop only that playback if it is on air (`stopped` says whether it stopped) |
 | `PUT`  | `/v1/programs/:programId/playback/preflight`            | Probe a bounded list of upcoming assets                   |
 | `GET`  | `/v1/programs/:programId/playback/preflight`            | Read current ready/quarantined/expired states             |
 | `POST` | `/v1/programs/:programId/playback/instant`              | Play a manual instant                                     |

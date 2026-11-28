@@ -865,12 +865,20 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async stopSong(): Promise<void> {
-    await this.serializeOperation(async () => {
+  /**
+   * Stops the song on air. With a playbackId (gaulatti/palazzo#69) only that playback is stopped, and only while it is
+   * the one on air: a stop for an earlier or another playback changes nothing and answers false.
+   */
+  async stopSong(playbackId?: string): Promise<boolean> {
+    return this.serializeOperation(async () => {
+      if (playbackId !== undefined && this.telemetry.currentSong()?.playbackRequestId !== playbackId) {
+        return false;
+      }
       try {
         await this.markEnding("operator");
         await this.resetDecksIfUsed();
         await this.telnet.send("songs.flush_and_skip");
+        return true;
       } catch (error) {
         await this.cancelEnding();
         throw error;

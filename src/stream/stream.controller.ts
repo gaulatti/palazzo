@@ -160,11 +160,21 @@ export class StreamController {
     return this.streamService.getProgramPreflight(programId);
   }
 
+  // gaulatti/palazzo#69: with a playbackId, only that playback is stopped, and only while it is on air. Without a
+  // body the stop is unscoped, as before, so a current Alcantara keeps working.
   @Post("v1/programs/:programId/playback/song/stop")
-  async stopProgramSong(@Param("programId") programId: string) {
+  async stopProgramSong(
+    @Param("programId") programId: string,
+    @Body() body?: { playbackId?: unknown },
+  ) {
     this.lifecycle.assertProgram(programId);
-    await this.streamService.stopSong();
-    return { ok: true };
+    const playbackId = scopedStopPlaybackId(body);
+    if (playbackId === undefined) {
+      await this.streamService.stopSong();
+      return { ok: true };
+    }
+    const stopped = await this.streamService.stopSong(playbackId);
+    return { ok: true, stopped };
   }
 
   @Post("v1/programs/:programId/playback/instant")
@@ -260,3 +270,17 @@ export class StreamController {
     return new StreamableFile(buffer, { type: contentType });
   }
 }
+
+/**
+ * The playback a song stop is scoped to (gaulatti/palazzo#69): undefined when the body names none (an unscoped stop).
+ * A playbackId that is present must be a non-empty string of at most 200 characters, as on the instant route.
+ */
+function scopedStopPlaybackId(body: { playbackId?: unknown } | undefined): string | undefined {
+  if (body === undefined || body === null || body.playbackId === undefined) return undefined;
+  const value = body.playbackId;
+  if (typeof value !== "string" || !value.trim() || value.length > 200) {
+    throw new BadRequestException("playbackId is invalid");
+  }
+  return value.trim();
+}
+

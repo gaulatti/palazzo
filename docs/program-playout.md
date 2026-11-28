@@ -502,7 +502,7 @@ All routes are confined to the private control network and exact configured prog
 | Method | Route (under `/v1/programs/:programId`) | Purpose                                                                                                                      |
 | ------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | POST   | `/playback/song`         | Atomic song plus optional intro                                                                                              |
-| POST   | `/playback/song/stop`    | Stop the song queue                                                                                                          |
+| POST   | `/playback/song/stop`    | Stop the song queue. With body `{"playbackId"}` (gaulatti/palazzo#69) it stops only that playback while it is on air; `{ok, stopped}` says whether it stopped. Without a body it stops the song on air, as before.|
 | PUT    | `/playback/preflight`    | Probe a bounded list of upcoming assets                                                                                      |
 | GET    | `/playback/preflight`    | Read current ready/quarantined/expired states                                                                                |
 | POST   | `/playback/instant`      | Play an independent manual instant; body includes matching `programId`, authoritative `playbackId`, URL, and optional volume |
