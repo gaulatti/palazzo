@@ -105,6 +105,7 @@ export type PlaybackEventType =
   | 'playout.request_failed'
   | 'playback.position'
   | 'audio.levels'
+  | 'live.changed'
   | 'heartbeat';
 
 export interface PlaybackEvent {
@@ -554,7 +555,10 @@ export class PlaybackTelemetryService {
       output: level(snapshot.output_rms, snapshot.output_peak),
     };
     this.icecastConnected = snapshot.icecast_connected === true;
+    const liveWasOnAir = this.liveOnAir;
     this.liveOnAir = snapshot.live_on_air === true;
+    // live.changed (gaulatti/palazzo#70): every transition, at the poll that sees it, so no client waits for a snapshot.
+    if (this.liveOnAir !== liveWasOnAir) this.emit('live.changed', { onAir: this.liveOnAir });
 
     if (now - this.lastLevelEventAt >= LEVEL_EVENT_INTERVAL_MS) {
       this.lastLevelEventAt = now;
@@ -575,6 +579,8 @@ export class PlaybackTelemetryService {
       this.lastHeartbeatAt = now;
       this.emit('heartbeat', {
         liquidsoapSequence: snapshot.liquidsoap_sequence,
+        // Every heartbeat carries the live reading, so a client never waits for a transition (gaulatti/palazzo#70).
+        liveOnAir: this.liveOnAir,
       });
     }
   }
