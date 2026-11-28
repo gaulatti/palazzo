@@ -622,3 +622,57 @@ test("a song command Liquidsoap refuses to prepare is rejected, and the ending j
   );
   assert.ok(commands.includes("palazzo.mark_ending cancel"));
 });
+
+// gaulatti/palazzo#64: a measurement stands while the file's content does not change. A replaced file is measured again
+// on the play after its change; the play that finds the change keeps the cue it was given (the relay reads it after).
+test('measures a replaced instant again on the play after its content changes, and an unchanged one never', async () => {
+  const { service, commands } = streamService();
+  let fingerprint = 'etag:"v1"';
+  // The reads not made yet, per URL: Liquidsoap's fetch of a play, or the measurement's probe, reports the content it got.
+  const pending = new Map();
+  service.relay = {
+    issue: async (url, path, ttlMs, onUpstream) => {
+      if (onUpstream) pending.set(url, [...(pending.get(url) ?? []), onUpstream]);
+      return url;
+    },
+    renderMetrics: () => '',
+  };
+  const read = (url) => {
+    for (const observer of pending.get(url) ?? []) observer(fingerprint);
+    pending.delete(url);
+  };
+  let probes = 0;
+  service.trailingSilenceProbe = async (target) => {
+    read(target);
+    probes += 1;
+    return { durationSeconds: 2.6, trailingSilenceSeconds: 0.596 };
+  };
+  const base = 'https://example.test/instant.mp3';
+
+  // First play: unmeasured, plays whole; the measurement reads the file and keeps its content.
+  await service.playInstant({ url: `${base}?sig=a` });
+  assert.match(commands.at(-1), /liq_cue_out=""/);
+  await service.itemCueMeasuring.get(base);
+  read(`${base}?sig=a`);
+  assert.equal(probes, 1);
+
+  // The same content on a later play, under another signed address: cued out, and never measured again.
+  await service.playInstant({ url: `${base}?sig=b` });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+  read(`${base}?sig=b`);
+  assert.equal(probes, 1);
+
+  // The file is replaced at the same address. The play still uses the cue it had; its read finds the new content.
+  fingerprint = 'etag:"v2"';
+  await service.playInstant({ url: `${base}?sig=c` });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+  read(`${base}?sig=c`);
+
+  // The next play measures the new content, plays whole meanwhile, and the play after that is cued out with the new cue.
+  await service.playInstant({ url: `${base}?sig=d` });
+  assert.match(commands.at(-1), /liq_cue_out=""/);
+  await service.itemCueMeasuring.get(base);
+  assert.equal(probes, 2);
+  await service.playInstant({ url: `${base}?sig=e` });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+});

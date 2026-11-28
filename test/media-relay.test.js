@@ -461,3 +461,37 @@ test('#56: evicting a playout token at the limit warns once with the path kind a
   assert.match(relay.renderMetrics(), /^palazzo_media_relay_evictions_total\{path="song"\} 1$/m);
   assert.match(relay.renderMetrics(), /^palazzo_media_relay_evictions_total\{path="preflight"\} [1-9]\d*$/m);
 });
+
+// gaulatti/palazzo#64: the content fingerprint of an answer, reported to the play that asked for it.
+test('fingerprints an answer by its ETag, else its Last-Modified and length, else nothing', () => {
+  const { contentFingerprint } = require('../dist/stream/media-relay');
+  assert.equal(contentFingerprint({ etag: '"v2"', 'last-modified': 'x', 'content-length': '9' }), 'etag:"v2"');
+  assert.equal(
+    contentFingerprint({ 'last-modified': 'Wed, 01 Jan 2026 00:00:00 GMT', 'content-length': '9' }),
+    'last-modified:Wed, 01 Jan 2026 00:00:00 GMT|length:9',
+  );
+  assert.equal(contentFingerprint({ 'content-length': '9' }), 'last-modified:|length:9');
+  assert.equal(contentFingerprint({ etag: '   ' }), null);
+  assert.equal(contentFingerprint({}), null);
+});
+
+test('reports the upstream content fingerprint to the read, and an observer that throws never changes the answer', async (t) => {
+  const { port } = await origin(t, (req, res) => {
+    res.writeHead(200, { 'content-type': 'audio/mpeg', etag: '"v7"' });
+    res.end('ID3 relay test audio');
+  });
+  const { relay } = await relayFor(t, port, { 'media.example.test': [PUBLIC] });
+  const seen = [];
+  const url = await relay.issue('https://media.example.test/a.mp3', 'song', 5_000, (fingerprint) => seen.push(fingerprint));
+  const response = await get(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.toString(), 'ID3 relay test audio');
+  assert.deepEqual(seen, ['etag:"v7"']);
+
+  const broken = await relay.issue('https://media.example.test/a.mp3', 'song', 5_000, () => {
+    throw new Error('observer failed');
+  });
+  const again = await get(broken);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.toString(), 'ID3 relay test audio');
+});
