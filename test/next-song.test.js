@@ -334,8 +334,11 @@ test("song commands and stops send exactly today's commands until a next song wa
   await announce();
   commands.length = 0;
   await command("after");
-  // Each command first journals why the songs on air end (palazzo#41).
-  assert.deepEqual(commands.slice(0, 3), ["palazzo.mark_ending replacement", "palazzo.reset_decks", "intros.flush_and_skip"]);
+  // Each command first journals why the songs on air end (palazzo#41). The decks are reset at the cut, inside
+  // palazzo.command_song, once the new song is ready (palazzo#66), not before it.
+  assert.deepEqual(commands.slice(0, 2), ["palazzo.mark_ending replacement", "intros.flush_and_skip"]);
+  assert.equal(commands.includes("palazzo.reset_decks"), false);
+  assert.ok(commands.some((sent) => sent.startsWith("palazzo.command_song 3 ")));
   commands.length = 0;
   await service.stopSong();
   assert.deepEqual(commands, ["palazzo.mark_ending operator", "palazzo.reset_decks", "songs.flush_and_skip"]);
@@ -455,7 +458,7 @@ test("the script keeps deck a as the songs queue and gates the announced song on
   // A song still waiting when the playing song ends is withdrawn not_ready, never left waiting.
   assert.match(script, /if \(next_state\(\) == "resolving" or next_state\(\) == "waiting_deck"\) and active_deck\(\) == name then/);
   // Resetting the decks skips a song on deck b with its gate left open, so it ends at once instead of freezing.
-  assert.match(script, /if active_deck\(\) == "b" or deck_b_playing\(\) then\n        next_queue\.skip\(\)\n      else\n        deck_b_open := false\n      end/);
+  assert.match(script, /if active_deck\(\) == "b" or deck_b_playing\(\) then\n      next_queue\.skip\(\)\n    else\n      deck_b_open := false\n    end/);
   // The overlap limiter is dry unless both decks are on air.
   assert.match(script, /wet=\{if overlap_limiter_armed\(\) or \(deck_a_playing\(\) and deck_b_playing\(\)\) then 1\. else 0\. end\}/);
   assert.match(script, /songs_rms = rms\(id="songs_rms", duration=0\.1, songs_limited\)/);

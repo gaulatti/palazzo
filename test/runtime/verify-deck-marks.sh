@@ -17,7 +17,8 @@
 # then played silent (fade.out's end hook for the first request, whose end came before its remaining time
 # reached 0, ran after its reset for the second). stacked puts two such requests back to back in one deck and
 # requires the second to sound; command sends the song command in that window and requires the announced
-# request not to play out; silentstart requires a song silent 1 s after its start, with no duplicate mark, to
+# request not to play out, and commandsong does the same with palazzo.command_song (gaulatti/palazzo#66), whose
+# cut must take that request too; silentstart requires a song silent 1 s after its start, with no duplicate mark, to
 # be journalled start_check "silent" and ended within ~1 s; faded requires the song's own fades to still apply.
 # No mode may journal start_check for a song that sounds.
 # Usage: test/runtime/verify-deck-marks.sh [image]   (default palazzo:ci)
@@ -89,17 +90,21 @@ run() {
     } else if (startChecks.length) {
       fail(`the check after the start journalled [${startChecks}] for a song that sounds`);
     }
-    if (["natural", "stacked", "command"].includes(MODE) && !(songRms > 0.01)) fail(`the song bus was silent mid-song (song_rms=${songRms})`);
+    if (["natural", "stacked", "command", "commandsong"].includes(MODE) && !(songRms > 0.01)) fail(`the song bus was silent mid-song (song_rms=${songRms})`);
     if (MODE === "faded") {
       if (!(songRms > 0.012 && songRms < 0.05)) fail(`1 s into a 2 s fade-in the song bus was at ${songRms}, expected about half of 0.0625`);
       if (!(lateRms > 0.008 && lateRms < 0.045)) fail(`0.4 s before the end with a 1 s fade-out the song bus was at ${lateRms}, expected about 0.4 of 0.0625`);
     } else if (MODE === "natural" && !(lateRms > 0.05)) {
       fail(`the song bus was not at full level 2.6 s into a song without fades (song_rms=${lateRms})`);
     }
-    if (MODE === "command") {
+    if (MODE === "command" || MODE === "commandsong") {
       const announced = all(line("EVENTS")).filter((e) => e.playback_request_id === "deck-marks-announced");
       const aStarted = of(announced, "track_started"), aEnded = of(announced, "track_ended");
-      if (!/a song command came before the announced request/.test(out)) fail("reset_decks did not take the announced request that had not started yet");
+      // The announced track may have started before the cut (command_song cuts once its song is ready, and the
+      // harness thread can run late): it is then on air and is cut like any song. Either way it must not play on
+      // with the commanded song behind it; one that never started must have been taken from its deck.
+      if (!aStarted.length && !/a song command came before the announced request/.test(out)) fail("the cut did not take the announced request that had not started yet");
+      if (MODE === "commandsong" && !/palazzo\.command_song [^\n]* -> \["ok"\]/.test(out)) fail("palazzo.command_song did not answer ok");
       if (aEnded.length > 1 || aStarted.length > 1) fail(`the announced request was journalled started ${aStarted.length} and ended ${aEnded.length} times`);
       if (aStarted.length && (!aEnded.length || aEnded[0].occurred_at - aStarted[0].occurred_at > 0.5)) fail("the announced request played on after the song command");
       if (Number(started[0].occurred_at) < Math.max(0, ...aEnded.map((e) => e.occurred_at)) - 0.05) fail("the commanded song started before the announced request ended");
@@ -121,4 +126,5 @@ run stacked 2.5 3.6
 run silentstart 0.9 2.0
 run faded 2.5 3.6
 run command 2.5 3.6
+run commandsong 2.5 3.6
 echo "deck marks check passed"
