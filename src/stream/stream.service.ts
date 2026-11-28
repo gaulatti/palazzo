@@ -316,7 +316,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private readonly itemCueOuts = new Map<string, { cue: number | null; at: number; content: string | null }>();
   private readonly itemCueMeasuring = new Map<string, Promise<void>>();
   /** The playback id of the latest accepted song command (gaulatti/palazzo#84): the one a scoped stop may name. */
-  private lastAcceptedSongId: string | null = null;
+  private latestSongCommand: { id: string; acceptedAt: number } | null = null;
   private mixerState: MixerState = {
     mainVolume: 1,
     songVolume: 1,
@@ -642,7 +642,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         await this.cancelEnding();
         throw error;
       }
-      this.lastAcceptedSongId = playbackRequestId;
+      this.latestSongCommand = { id: playbackRequestId, acceptedAt: Date.now() };
       this.logger.log({
         event: "song.request.accepted",
         playbackRequestId,
@@ -854,7 +854,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       }
 
       this.telemetry.observePairedCommand("accepted", "none");
-      this.lastAcceptedSongId = song.playbackId;
+      this.latestSongCommand = { id: song.playbackId, acceptedAt: Date.now() };
       this.logger.log({
         event: "song_intro.request.accepted",
         playbackRequestId: song.playbackId,
@@ -870,6 +870,31 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Whether a scoped stop for `playbackId` may stop something (gaulatti/palazzo#84, the rule the desk relies on):
+   * 1. it is the pending song command (the latest accepted, not on air, accepted after the song on air started or
+   *    with nothing on air, and not older than the time it may take to prepare and start); or
+   * 2. it is the song on air and no command is pending (a song Palazzo started itself has no command).
+   * Anything else is stale or unknown and stops nothing.
+   */
+  private stopTargets(playbackId: string): boolean {
+    const onAir = this.telemetry.currentSong();
+    const pending = this.pendingSongCommand(onAir);
+    if (pending !== null) return pending === playbackId;
+    return onAir?.playbackRequestId === playbackId;
+  }
+
+  /** The latest song command still starting, or null (gaulatti/palazzo#84). */
+  private pendingSongCommand(onAir: { playbackRequestId: string; startedAt: string } | null): string | null {
+    const latest = this.latestSongCommand;
+    if (!latest) return null;
+    if (onAir && onAir.playbackRequestId === latest.id) return null;
+    if (onAir && latest.acceptedAt <= Date.parse(onAir.startedAt)) return null;
+    const bound = COMMAND_PREPARE_LIMIT_SECONDS * 1_000 + this.songRequestTimeoutMs + 2_000;
+    if (Date.now() - latest.acceptedAt >= bound) return null;
+    return latest.id;
+  }
+
+  /**
    * Stops the song on air. With a playbackId (gaulatti/palazzo#69) only that playback is stopped, and only while it is
    * the one on air: a stop for an earlier or another playback changes nothing and answers false.
    */
@@ -877,10 +902,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     return this.serializeOperation(async () => {
       // The id must be the latest accepted song command's and the song on air: a song command prepares the next one
       // while the current one plays, so the song on air alone would let a stop for it cancel that next one (gaulatti/palazzo#84).
-      if (playbackId !== undefined) {
-        const onAir = this.telemetry.currentSong()?.playbackRequestId;
-        if (playbackId !== this.lastAcceptedSongId || playbackId !== onAir) return false;
-      }
+      if (playbackId !== undefined && !this.stopTargets(playbackId)) return false;
       try {
         await this.markEnding("operator");
         await this.resetDecksIfUsed();
