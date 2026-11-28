@@ -1156,8 +1156,31 @@ def take_started_next() =
   end
 end
 
-# palazzo.reset_decks: before a song command or a stop. Drops the announcement, stops a song playing on
-# deck b, and reopens deck a, so the existing songs commands act as they always have.
+# Back to the single song deck: drops the announcement (removing one whose gate has opened, take_started_next),
+# stops a song playing on deck b, and reopens deck a. Every cut of the songs on air goes through it: a stop or
+# clear (palazzo.reset_decks) and a song command's cut (cut_to_command, gaulatti/palazzo#66).
+def return_to_single_deck() =
+  begin
+    take_started_next()
+    ignore(drop_next("flushed"))
+    list.iter(fun (r) -> next_queue.remove(r), next_queue.queue())
+    # Stop a song on deck b (the active song, or an announced one whose gate just opened). Its gate
+    # stays open so the skip is pulled and the song ends now; closing it would freeze the song mid-way
+    # and leave the deck marked as playing. Deck b's own end hook then clears its flag.
+    if active_deck() == "b" or deck_b_playing() then
+      next_queue.skip()
+    else
+      deck_b_open := false
+    end
+    overlap_limiter_armed := false
+    deck_a_open := true
+    active_deck := "a"
+    next_overlap := 0.
+  end
+end
+
+# palazzo.reset_decks: before a stop or a clear. Returns to the single song deck, so the existing songs
+# commands act as they always have.
 server.register(
   namespace="palazzo",
   usage="reset_decks",
@@ -1165,21 +1188,7 @@ server.register(
   "reset_decks",
   fun (_) ->
     begin
-      take_started_next()
-      ignore(drop_next("flushed"))
-      list.iter(fun (r) -> next_queue.remove(r), next_queue.queue())
-      # Stop a song on deck b (the active song, or an announced one whose gate just opened). Its gate
-      # stays open so the skip is pulled and the song ends now; closing it would freeze the song mid-way
-      # and leave the deck marked as playing. Deck b's own end hook then clears its flag.
-      if active_deck() == "b" or deck_b_playing() then
-        next_queue.skip()
-      else
-        deck_b_open := false
-      end
-      overlap_limiter_armed := false
-      deck_a_open := true
-      active_deck := "a"
-      next_overlap := 0.
+      return_to_single_deck()
       "ok"
     end
 )
@@ -1213,17 +1222,9 @@ end
 # as every song command did before #66.
 def cut_to_command(r, result) =
   begin
-    ignore(drop_next("flushed"))
-    list.iter(fun (q) -> next_queue.remove(q), next_queue.queue())
-    if active_deck() == "b" or deck_b_playing() then
-      next_queue.skip()
-    else
-      deck_b_open := false
-    end
-    overlap_limiter_armed := false
-    deck_a_open := true
-    active_deck := "a"
-    next_overlap := 0.
+    # The same return to deck a as a stop, including the removal of an announced song whose gate opened
+    # while the command was preparing (#81's production case).
+    return_to_single_deck()
     songs_queue.set_queue([])
     songs_queue.skip()
     songs_queue.push(r)

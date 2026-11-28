@@ -406,7 +406,9 @@ the song plays, and sent again with its cue-out through `palazzo.recue_bumper`
   `test/runtime/verify-deck-marks.sh` checks these on the real image: `stacked`
   (a truncated request then the song, back to back on deck `a`: the song bus is
   silent on the image before this change), `command` (the song command on the
-  frame the announced song's gate opens), `silentstart` (a silent song with no
+  frame the announced song's gate opens, as `reset_decks` then a push),
+  `commandsong` (the same window with `palazzo.command_song`, whose cut takes the
+  same path), `silentstart` (a silent song with no
   duplicate mark is ended within about 1 s) and `faded` (a 2 s fade-in and a
   1 s fade-out still apply); no mode may journal `start_check` for a song that
   sounds.
@@ -434,8 +436,11 @@ announced song never had this gap, because it waits resolved on the idle deck.
 Now the command sends `palazzo.command_song <limit> <uri>` with a limit of
 `COMMAND_PREPARE_LIMIT_SECONDS` (3 s). Liquidsoap resolves the song while the
 song on air keeps playing, then cuts: the decks go back to the single song deck
-(as `palazzo.reset_decks`), the song on air is skipped, and the resolved song is
-pushed, so it starts on the next frame. The outgoing song plays up to the fetch
+(the same `return_to_single_deck` as `palazzo.reset_decks`, which first takes an
+announcement whose gate has opened but whose track has not started), the song on
+air is skipped, and the resolved song is pushed, so it starts on the next frame.
+An announced song whose track started while the command prepared is on air by
+the cut and is cut like any song. The outgoing song plays up to the fetch
 time longer instead of leaving that time silent.
 
 - **Not ready within the limit:** the command cuts anyway, with the song still to

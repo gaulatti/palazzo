@@ -18,6 +18,8 @@
 #   command    a song command (mark_ending, reset_decks, songs.flush_and_skip, songs.push) on the frame the
 #              announced song's gate opens, before its track starts (production 2026-11-28): the announced
 #              request must not play out with the commanded song stacked behind it on its deck
+#   commandsong  the same window, with the song command as Palazzo sends it since gaulatti/palazzo#66
+#              (mark_ending, then palazzo.command_song, which prepares the song and cuts): the same outcome
 # It prints the deck's state and the song bus level mid-song (MID), the song bus level 2.6 s into the song
 # (LATE) and the event journal at the end (EVENTS).
 settings.log.stdout := true
@@ -69,7 +71,7 @@ def harness_command(c) =
   print("HARNESS #{c} -> #{server.execute(c)}")
 end
 # The song starts about 2 s in, or later after what plays before it on its deck (stacked, command).
-song_at = if harness_mode == "stacked" then 3.5 elsif harness_mode == "command" then 4. else 2. end
+song_at = if harness_mode == "stacked" then 3.5 elsif harness_mode == "command" or harness_mode == "commandsong" then 4. else 2. end
 if harness_mode == "stacked" then
   thread.run(
     delay=2.,
@@ -81,7 +83,7 @@ if harness_mode == "stacked" then
         songs_queue.push(harness_song("/tmp/song.wav"))
       end
   )
-elsif harness_mode == "command" then
+elsif harness_mode == "command" or harness_mode == "commandsong" then
   begin
     commanded = ref(false)
     radio.on_frame(
@@ -91,16 +93,26 @@ elsif harness_mode == "command" then
         if not commanded() and next_state() == "started" then
           begin
             commanded := true
-            r = harness_song("/tmp/song.wav")
-            thread.run(
-              fun () ->
-                begin
-                  harness_command("palazzo.mark_ending replacement")
-                  harness_command("palazzo.reset_decks")
-                  harness_command("songs.flush_and_skip")
-                  songs_queue.push(r)
-                end
-            )
+            if harness_mode == "commandsong" then
+              thread.run(
+                fun () ->
+                  begin
+                    harness_command("palazzo.mark_ending replacement")
+                    harness_command("palazzo.command_song 3 annotate:palazzo_request_id=\"deck-marks\",title=\"T\",artist=\"A\":/tmp/song.wav")
+                  end
+              )
+            else
+              r = harness_song("/tmp/song.wav")
+              thread.run(
+                fun () ->
+                  begin
+                    harness_command("palazzo.mark_ending replacement")
+                    harness_command("palazzo.reset_decks")
+                    harness_command("songs.flush_and_skip")
+                    songs_queue.push(r)
+                  end
+              )
+            end
           end
         end
     )

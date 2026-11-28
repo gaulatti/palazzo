@@ -373,13 +373,19 @@ test("reset_decks removes a started announcement by id and skips its deck before
     fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
     songRequestTimeoutMs: 10000,
   });
-  const take = script.slice(script.indexOf("def take_started_next() ="), script.indexOf("# palazzo.reset_decks:"));
+  const take = script.slice(script.indexOf("def take_started_next() ="), script.indexOf("# Back to the single song deck"));
   assert.match(
     take,
     /if next_state\(\) == "started" then\n    begin\n      started_deck = next_deck\(\)\n      started_rid = next_rid\(\)\n[^\n]*\n      if started_rid >= 0 then deck_queue\(started_deck\)\.remove_request_id\(started_rid\) end\n      deck_queue\(started_deck\)\.skip\(\)\n      if deck_started_rid\(started_deck\) != string\(started_rid\) then set_deck_playing\(started_deck, false\) end\n      next_generation := next_generation\(\) \+ 1\n      next_rid := -1\n      next_state := "none"/,
   );
+  const single = script.slice(script.indexOf("def return_to_single_deck() ="), script.indexOf("# palazzo.reset_decks:"));
+  assert.match(single, /begin\n    take_started_next\(\)\n    ignore\(drop_next\("flushed"\)\)/);
   const reset = script.slice(script.indexOf('  "reset_decks",'), script.indexOf("# palazzo.mark_ending"));
-  assert.match(reset, /fun \(_\) ->\n    begin\n      take_started_next\(\)\n      ignore\(drop_next\("flushed"\)\)/);
+  assert.match(reset, /fun \(_\) ->\n    begin\n      return_to_single_deck\(\)\n      "ok"/);
+  // A song command's cut takes the same path, so an announcement whose gate opened while it prepared is removed.
+  const cut = script.slice(script.indexOf("def cut_to_command(r, result) ="));
+  assert.match(cut, /^def cut_to_command\(r, result\) =\n  begin\n(    #[^\n]*\n)*    return_to_single_deck\(\)\n    songs_queue\.set_queue\(\[\]\)/);
+});
 
 // gaulatti/palazzo#66: a song command prepares its song while the song on air keeps playing, then cuts to it; a
 // queue flush (a stop, a clear) cancels a command still preparing, and a newer command wins over an older one.
