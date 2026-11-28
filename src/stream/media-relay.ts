@@ -99,10 +99,13 @@ interface RelayToken {
 
 /**
  * The content fingerprint of an upstream answer (gaulatti/palazzo#64): its ETag when it has one; otherwise its
- * Last-Modified and Content-Length, whichever are present; null when it has none of the three. A file replaced
- * at the same address changes it, and an unchanged file does not.
+ * Last-Modified and the file's length, whichever are present; null when it has none. A file replaced at the same
+ * address changes it, and an unchanged file does not, whether it was read whole or in part.
+ *
+ * On a partial answer (206) Content-Length is the length of the part, not of the file, so the file's length is the
+ * total in Content-Range; a partial answer without that total has no fingerprint.
  */
-export function contentFingerprint(headers: http.IncomingHttpHeaders): string | null {
+export function contentFingerprint(headers: http.IncomingHttpHeaders, status: number): string | null {
   const text = (name: string): string | null => {
     const value = headers[name];
     return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -110,9 +113,16 @@ export function contentFingerprint(headers: http.IncomingHttpHeaders): string | 
   const etag = text("etag");
   if (etag) return `etag:${etag}`;
   const modified = text("last-modified");
-  const length = text("content-length");
+  const length = status === 206 ? totalOfRange(text("content-range")) : text("content-length");
+  if (status === 206 && length === null) return null;
   if (modified === null && length === null) return null;
   return `last-modified:${modified ?? ""}|length:${length ?? ""}`;
+}
+
+/** The file's total length from a Content-Range (`bytes first-last/total`), or null when it is not given. */
+function totalOfRange(value: string | null): string | null {
+  const match = value === null ? null : /^bytes \d+-\d+\/(\d+)$/.exec(value);
+  return match ? match[1] : null;
 }
 
 const defaultResolve: ResolveAll = (hostname) =>
@@ -457,7 +467,7 @@ export class MediaRelay implements OnModuleInit, OnModuleDestroy {
         throw new MediaRefusal("http_status");
       // The content the upstream answer carries, reported to the play that asked for it. An observer never fails the relay.
       try {
-        entry.onUpstream?.(contentFingerprint(upstream.headers));
+        entry.onUpstream?.(contentFingerprint(upstream.headers, status));
       } catch {
         // Ignored on purpose: a caller's bookkeeping must not change what is relayed.
       }
