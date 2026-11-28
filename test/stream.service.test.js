@@ -679,14 +679,20 @@ test('measures a replaced instant again on the play after its content changes, a
 // gaulatti/palazzo#69: a scoped stop stops only the playback named, and only while it is on air.
 test('a scoped song stop stops the playback on air, never another, and an unscoped one still stops the song on air', async () => {
   const { service, commands, telemetry } = streamService();
-  let onAir = 'p1';
+  let onAir = null;
   telemetry.currentSong = () => (onAir ? { playbackRequestId: onAir } : null);
+  const command = (id) => service.playSong({ url: `https://example.test/${id}.mp3`, playbackRequestId: id });
+  const flushes = () => commands.filter((command) => command === 'songs.flush_and_skip').length;
 
+  await command('p1');
+  onAir = 'p1';
+  commands.length = 0;
   assert.equal(await service.stopSong('p1'), true);
-  assert.equal(commands.filter((command) => command === 'songs.flush_and_skip').length, 1);
+  assert.equal(flushes(), 1);
 
-  // A late duplicate from a playback that already ended stops nothing: the song now on air is p2.
+  // A late duplicate for an earlier playback, after a new song started: stops nothing.
   onAir = 'p2';
+  await command('p2');
   commands.length = 0;
   assert.equal(await service.stopSong('p1'), false);
   assert.deepEqual(commands, []);
@@ -698,6 +704,27 @@ test('a scoped song stop stops the playback on air, never another, and an unscop
 
   // Unscoped: stops whatever is on air, as before.
   onAir = 'p3';
+  commands.length = 0;
   assert.equal(await service.stopSong(), true);
-  assert.deepEqual(commands.filter((command) => command === 'songs.flush_and_skip'), ['songs.flush_and_skip']);
+  assert.equal(flushes(), 1);
+});
+
+// gaulatti/palazzo#84 review: a song command prepares the next song while the current one plays. A stop for the current
+// one must not cancel the next: its id is not the latest accepted command's.
+test('a scoped stop for the song on air does not cancel a song being prepared behind it', async () => {
+  const { service, commands, telemetry } = streamService();
+  let onAir = 'A';
+  telemetry.currentSong = () => ({ playbackRequestId: onAir });
+  await service.playSong({ url: 'https://example.test/a.mp3', playbackRequestId: 'A' });
+  await service.playSong({ url: 'https://example.test/b.mp3', playbackRequestId: 'B' });
+  assert.ok(commands.some((command) => command.startsWith('songs.push') && command.includes('b.mp3')));
+  commands.length = 0;
+
+  assert.equal(await service.stopSong('A'), false);
+  assert.deepEqual(commands, []);
+
+  // B plays once it is on air, and a stop for it stops it.
+  onAir = 'B';
+  assert.equal(await service.stopSong('B'), true);
+  assert.equal(commands.filter((command) => command === 'songs.flush_and_skip').length, 1);
 });

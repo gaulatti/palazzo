@@ -315,6 +315,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   // `content` is the fingerprint of the file measured (gaulatti/palazzo#64); null when its answer had none.
   private readonly itemCueOuts = new Map<string, { cue: number | null; at: number; content: string | null }>();
   private readonly itemCueMeasuring = new Map<string, Promise<void>>();
+  /** The playback id of the latest accepted song command (gaulatti/palazzo#84): the one a scoped stop may name. */
+  private lastAcceptedSongId: string | null = null;
   private mixerState: MixerState = {
     mainVolume: 1,
     songVolume: 1,
@@ -640,6 +642,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         await this.cancelEnding();
         throw error;
       }
+      this.lastAcceptedSongId = playbackRequestId;
       this.logger.log({
         event: "song.request.accepted",
         playbackRequestId,
@@ -851,6 +854,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       }
 
       this.telemetry.observePairedCommand("accepted", "none");
+      this.lastAcceptedSongId = song.playbackId;
       this.logger.log({
         event: "song_intro.request.accepted",
         playbackRequestId: song.playbackId,
@@ -871,8 +875,11 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
    */
   async stopSong(playbackId?: string): Promise<boolean> {
     return this.serializeOperation(async () => {
-      if (playbackId !== undefined && this.telemetry.currentSong()?.playbackRequestId !== playbackId) {
-        return false;
+      // The id must be the latest accepted song command's and the song on air: a song command prepares the next one
+      // while the current one plays, so the song on air alone would let a stop for it cancel that next one (gaulatti/palazzo#84).
+      if (playbackId !== undefined) {
+        const onAir = this.telemetry.currentSong()?.playbackRequestId;
+        if (playbackId !== this.lastAcceptedSongId || playbackId !== onAir) return false;
       }
       try {
         await this.markEnding("operator");
