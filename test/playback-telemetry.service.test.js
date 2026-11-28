@@ -572,6 +572,40 @@ test('emits live.changed on each live transition and carries liveOnAir on every 
   telemetry.shutdown();
 });
 
+// gaulatti/palazzo#70 review: the first reading, and a reading across a disconnect.
+test('reports live input already on at the first poll, and the heartbeat carries it', () => {
+  const telemetry = service();
+  telemetry.setLiquidsoapRunning(true);
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ playing: false, live_on_air: true }), []);
+  const changes = telemetry.replay.filter((event) => event.type === 'live.changed');
+  assert.deepEqual(changes.map((event) => event.data), [{ onAir: true }]);
+  const beat = telemetry.replay.filter((event) => event.type === 'heartbeat').at(-1);
+  assert.equal(beat.data.liveOnAir, true);
+  telemetry.shutdown();
+});
+
+test('reads live input across a disconnect and reconnect: one event for the change, none for a repeat', () => {
+  const telemetry = service();
+  telemetry.setLiquidsoapRunning(true);
+  telemetry.apply(snapshot({ playing: false, live_on_air: true }), []);
+  telemetry.markDisconnected();
+  assert.equal(telemetry.getState().live.onAir, true, 'a disconnect keeps the last reading');
+
+  // Reconnect with live input now off: the change is reported once, on reconnect.
+  telemetry.apply(snapshot({ liquidsoap_sequence: 2, playing: false, live_on_air: false }), []);
+  const changes = telemetry.replay.filter((event) => event.type === 'live.changed');
+  assert.deepEqual(changes.map((event) => event.data), [{ onAir: true }, { onAir: false }]);
+
+  // A further reconnect with the same reading emits nothing new.
+  telemetry.markDisconnected();
+  telemetry.lastHeartbeatAt = 0;
+  telemetry.apply(snapshot({ liquidsoap_sequence: 3, playing: false, live_on_air: false }), []);
+  assert.equal(telemetry.replay.filter((event) => event.type === 'live.changed').length, 2);
+  assert.equal(telemetry.replay.filter((event) => event.type === 'heartbeat').at(-1).data.liveOnAir, false);
+  telemetry.shutdown();
+});
+
 // gaulatti/palazzo#49: the silence at each song change, on Liquidsoap's clock, by how the next song came.
 test('measures the gap at each song change by handoff, counting an announced start under the end as no gap', async () => {
   const telemetry = service();
