@@ -895,8 +895,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Stops the song on air. With a playbackId (gaulatti/palazzo#69) only that playback is stopped, and only while it is
-   * the one on air: a stop for an earlier or another playback changes nothing and answers false.
+   * Stops the song. With a playbackId (gaulatti/palazzo#69, #84) only that playback is stopped, and only when it is the
+   * pending song command or the song on air with nothing newer pending; anything else changes nothing and answers false.
+   * Without one, the song on air is stopped, as before.
    */
   async stopSong(playbackId?: string): Promise<boolean> {
     return this.serializeOperation(async () => {
