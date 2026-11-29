@@ -645,11 +645,13 @@ export class PlaybackTelemetryService {
   /** The song on air, for a next-song announcement; null when nothing is playing. */
   currentSong(): {
     playbackRequestId: string;
+    startedAt: string;
     remainingSeconds: number | null;
   } | null {
     if (!this.track) return null;
     return {
       playbackRequestId: this.track.playbackRequestId,
+      startedAt: this.track.startedAt,
       remainingSeconds: this.remainingSeconds,
     };
   }

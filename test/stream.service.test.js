@@ -676,3 +676,106 @@ test('measures a replaced instant again on the play after its content changes, a
   await service.playInstant({ url: `${base}?sig=e` });
   assert.match(commands.at(-1), /liq_cue_out="2.004"/);
 });
+
+// gaulatti/palazzo#69 and #84: a scoped stop stops its playback when it is the pending song command, or the song on air
+// with no command pending; anything else changes nothing. What reaches telnet is asserted in each case.
+const LONG_AGO = '2000-01-01T00:00:00.000Z';
+function scopedFixture() {
+  const fixture = streamService();
+  const onAir = { value: null };
+  fixture.telemetry.currentSong = () => onAir.value;
+  const sent = () => fixture.commands.filter((command) => /^(songs\.|palazzo\.mark_ending)/.test(command));
+  const command = (id) => fixture.service.playSong({ url: `https://example.test/${id}.mp3`, playbackRequestId: id });
+  return { ...fixture, onAir, sent, command };
+}
+
+test('a stop for the song on air stops it when no command is pending, and nothing else', async () => {
+  const { service, onAir, sent, commands } = scopedFixture();
+  onAir.value = { playbackRequestId: 'p1', startedAt: LONG_AGO };
+  assert.equal(await service.stopSong('p1'), true);
+  assert.ok(commands.includes('songs.flush_and_skip'));
+  commands.length = 0;
+  assert.equal(await service.stopSong('p0'), false);
+  assert.deepEqual(sent(), []);
+});
+
+test('a. an announced song that went on air is stopped by its id, and a stop for the earlier song is refused', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  await command('A');
+  onAir.value = { playbackRequestId: 'A', startedAt: LONG_AGO };
+  // B is announced and goes on air itself: no command after it, and it started after A was accepted.
+  onAir.value = { playbackRequestId: 'B', startedAt: new Date(Date.now() + 60_000).toISOString() };
+  commands.length = 0;
+  assert.equal(await service.stopSong('B'), true);
+  assert.ok(commands.includes('palazzo.mark_ending operator'));
+  assert.ok(commands.includes('songs.flush_and_skip'));
+  commands.length = 0;
+  assert.equal(await service.stopSong('A'), false);
+  assert.deepEqual(commands, []);
+});
+
+test('b. a command accepted while A plays and not yet started: a stop for A changes nothing and B is not cancelled', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  onAir.value = { playbackRequestId: 'A', startedAt: LONG_AGO };
+  await command('B');
+  commands.length = 0;
+  assert.equal(await service.stopSong('A'), false);
+  assert.deepEqual(commands, []);
+});
+
+test('c. the pending command is stopped while it is still preparing, cancelling its preparation', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  onAir.value = { playbackRequestId: 'A', startedAt: LONG_AGO };
+  await command('B');
+  commands.length = 0;
+  assert.equal(await service.stopSong('B'), true);
+  assert.ok(commands.includes('palazzo.mark_ending operator'));
+  assert.ok(commands.includes('songs.flush_and_skip'));
+});
+
+test('d. a command that never starts stops counting as pending after its bound, so A can be stopped again', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  onAir.value = { playbackRequestId: 'A', startedAt: LONG_AGO };
+  const realNow = Date.now;
+  const start = realNow();
+  try {
+    Date.now = () => start;
+    await command('B');
+    const bound = 3_000 + service.songRequestTimeoutMs + 2_000;
+    Date.now = () => start + bound;
+    commands.length = 0;
+    assert.equal(await service.stopSong('A'), true);
+    assert.ok(commands.includes('songs.flush_and_skip'));
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('e. with nothing on air, the pending command can be stopped and any other id cannot', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  onAir.value = null;
+  await command('B');
+  commands.length = 0;
+  assert.equal(await service.stopSong('other'), false);
+  assert.deepEqual(commands, []);
+  assert.equal(await service.stopSong('B'), true);
+  assert.ok(commands.includes('songs.flush_and_skip'));
+});
+
+test('g. a song commanded and now on air is not pending, so a stop for it stops it', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  await command('B');
+  onAir.value = { playbackRequestId: 'B', startedAt: new Date(Date.now() + 60_000).toISOString() };
+  commands.length = 0;
+  assert.equal(await service.stopSong('B'), true);
+  assert.ok(commands.includes('songs.flush_and_skip'));
+});
+
+test('f. the unscoped stop is unchanged: it stops the song on air whatever is pending', async () => {
+  const { service, onAir, command, commands } = scopedFixture();
+  onAir.value = { playbackRequestId: 'A', startedAt: LONG_AGO };
+  await command('B');
+  commands.length = 0;
+  assert.equal(await service.stopSong(), true);
+  assert.ok(commands.includes('songs.flush_and_skip'));
+});

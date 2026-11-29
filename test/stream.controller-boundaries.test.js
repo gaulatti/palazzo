@@ -79,3 +79,22 @@ test('audio proxy relays actual bytes and content type, and rejects missing URLs
     assert.deepEqual(Buffer.concat(chunks), Buffer.from([0, 10, 255]));
   }
 });
+
+// gaulatti/palazzo#69: a song stop scoped to one playback. Without a body it is unscoped, as before.
+test('a song stop with a playbackId is scoped to that playback; without one it is unscoped; a malformed id is refused', async () => {
+  const calls = [];
+  const service = { stopSong: async (playbackId) => { calls.push(playbackId); return playbackId === 'current'; } };
+  const lifecycle = { assertProgram: () => undefined };
+  const controller = new StreamController(service, lifecycle, { getPublicState: () => ({}), prepare: () => ({}) });
+
+  assert.deepEqual(await controller.stopProgramSong('program'), { ok: true });
+  assert.deepEqual(await controller.stopProgramSong('program', {}), { ok: true });
+  assert.deepEqual(await controller.stopProgramSong('program', { playbackId: 'current' }), { ok: true, stopped: true });
+  assert.deepEqual(await controller.stopProgramSong('program', { playbackId: ' stale ' }), { ok: true, stopped: false });
+  assert.deepEqual(calls, [undefined, undefined, 'current', 'stale']);
+
+  for (const playbackId of ['', '   ', 42, 'x'.repeat(201)]) {
+    await assert.rejects(controller.stopProgramSong('program', { playbackId }), (error) => error.getStatus() === 400);
+  }
+  assert.deepEqual(calls, [undefined, undefined, 'current', 'stale']);
+});
