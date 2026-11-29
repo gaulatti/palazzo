@@ -27,6 +27,9 @@ rm -rf "$docker_config_dir"
 
 docker network inspect broadcast-control >/dev/null 2>&1 || docker network create broadcast-control
 docker volume create palazzo-fillers >/dev/null
+# Liquidsoap's script cache. The candidate checks the same script production
+# will run, so production starts with it warm (gaulatti/palazzo#74).
+docker volume create palazzo-liquidsoap-cache >/dev/null
 if docker inspect palazzo-candidate >/dev/null 2>&1 || docker inspect palazzo-rollback >/dev/null 2>&1; then
   echo 'A previous Palazzo deployment candidate or rollback container requires operator review'
   exit 1
@@ -39,6 +42,7 @@ trap cleanup_candidate EXIT
 
 docker run -d --name palazzo-candidate \
   --network broadcast-control \
+  --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
   --log-driver=local \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
@@ -80,6 +84,7 @@ fi
 if ! docker run -d --name palazzo \
   --network broadcast-control \
   --volume palazzo-fillers:/var/lib/palazzo/fillers \
+  --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
   -p 127.0.0.1:3100:3100 \
   -p 127.0.0.1:8000:8000 \
   -e NODE_ENV=production \

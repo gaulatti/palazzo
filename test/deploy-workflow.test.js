@@ -89,3 +89,16 @@ test('the production readiness check polls every half second within a comparable
   const candidate = script.slice(script.indexOf('candidate_ready=false'), script.indexOf('if [ "$candidate_ready"'));
   assert.match(candidate, /sleep 2\n/);
 });
+
+// gaulatti/palazzo#74: a new container's script check is off air for seconds
+// with an empty engine cache. The candidate checks the same script, so both
+// share one cache volume and production starts warm.
+test('the candidate and production share the Liquidsoap script cache', async () => {
+  const mount = '--volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap';
+  for (const file of ['deploy/cumulus.sh', '.github/workflows/deploy.yml']) {
+    const text = await readFile(join(process.cwd(), file), 'utf8');
+    const runs = text.split(/docker run -d --name /).slice(1);
+    assert.equal(runs.length, 2, file);
+    for (const run of runs) assert.ok(run.slice(0, run.search(/"\$(image|IMAGE)"/)).includes(mount), `${file}: ${run.split(/\s/)[0]}`);
+  }
+});

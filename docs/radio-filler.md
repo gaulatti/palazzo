@@ -168,3 +168,15 @@ Compose and production persist the store in the Docker-managed
 through Docker, so the unprivileged deployment user never needs to create or
 write a host directory under `/opt`. Back up the named volume with the other
 broadcast state; deleting it requires Alcantara to prepare versions again.
+
+## Restart time
+
+A deploy is off air from the old container's stop until the new engine connects
+(gaulatti/palazzo#74). Two things keep that short:
+
+- Boot validates (hashes) each prepared filler version once.
+- Both deploy paths mount the `palazzo-liquidsoap-cache` volume at
+  `/root/.cache/liquidsoap` in the candidate and in production. The candidate
+  checks the same script, so production's `liquidsoap --check` and engine start
+  read a warm cache. The cache is keyed by script and Liquidsoap version, so a
+  changed script or engine is compiled again.

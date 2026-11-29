@@ -74,6 +74,12 @@ interface FillerManifest {
   preparedAt: string;
 }
 
+interface ValidVersion {
+  name: string;
+  preparedAt: number;
+  manifest: FillerManifest;
+}
+
 export interface FillerPublicState {
   version: string;
   status: 'unprepared' | 'preparing' | 'ready' | 'failed';
@@ -128,9 +134,13 @@ export class FillerStoreService {
     await mkdir(this.programRoot, { recursive: true });
     await mkdir(join(this.activePlaylistPath, '..'), { recursive: true });
     const selected = await this.readActiveSelection();
-    if (selected && (await this.readValidManifest(selected))) {
-      await this.writeActivePlaylist(selected);
-      this.activeVersion = selected;
+    // Validating hashes every file and boot is off air, so each prepared
+    // version is read once and reused below (gaulatti/palazzo#74).
+    const valid = await this.listValidVersions();
+    const restored = valid.find((version) => version.name === selected);
+    if (restored) {
+      await this.writeActivePlaylist(restored.name, restored.manifest);
+      this.activeVersion = restored.name;
       this.boundBy = 'restored';
     } else {
       await this.atomicWrite(this.activePlaylistPath, '');
@@ -143,9 +153,9 @@ export class FillerStoreService {
       // restart succeeding (2026-11-20: it failed and the filler stayed
       // unbound). Otherwise a playback command binds a fallback.
       this.runningRecorded = await this.readRunningRecord();
-      if (this.runningRecorded) await this.bindNewestValid();
+      if (this.runningRecorded) await this.bindNewestValid(valid);
     }
-    this.preparedVersionCount = await this.countPreparedVersions();
+    this.preparedVersionCount = valid.length;
     this.logger.log(
       this.activeVersion
         ? `filler bound at boot: version=${this.activeVersion} boundBy=${this.boundBy} preparedVersions=${this.preparedVersionCount}`
@@ -643,8 +653,12 @@ export class FillerStoreService {
     };
   }
 
-  private async writeActivePlaylist(version: string): Promise<void> {
-    const manifest = await this.readValidManifest(version);
+  /** `validated` is a manifest this process has just checked against its files. */
+  private async writeActivePlaylist(
+    version: string,
+    validated?: FillerManifest,
+  ): Promise<void> {
+    const manifest = validated ?? (await this.readValidManifest(version));
     if (!manifest)
       throw new ConflictException('requested filler version is not prepared');
     const body = `${manifest.playbackOrder.map((name) => join(this.versionDirectory(version), basename(name))).join('\n')}\n`;
@@ -691,11 +705,9 @@ export class FillerStoreService {
   }
 
   /** Every prepared version whose manifest and checksums validate. */
-  private async listValidVersions(): Promise<
-    Array<{ name: string; preparedAt: number }>
-  > {
+  private async listValidVersions(): Promise<ValidVersion[]> {
     const entries = await readdir(this.programRoot, { withFileTypes: true });
-    const versions: Array<{ name: string; preparedAt: number }> = [];
+    const versions: ValidVersion[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       // A directory that is not a version identifier is not a version.
@@ -707,20 +719,22 @@ export class FillerStoreService {
       versions.push({
         name: entry.name,
         preparedAt: Number.isNaN(preparedAt) ? 0 : preparedAt,
+        manifest,
       });
     }
     return versions;
   }
 
   /** Newest by manifest `preparedAt`; the greater name wins a tie. */
-  private async bindNewestValid(): Promise<boolean> {
-    const [newest] = (await this.listValidVersions()).sort(
+  private async bindNewestValid(valid?: ValidVersion[]): Promise<boolean> {
+    const [newest] = [...(valid ?? (await this.listValidVersions()))].sort(
       (left, right) =>
         right.preparedAt - left.preparedAt ||
         right.name.localeCompare(left.name),
     );
     if (!newest) return false;
-    await this.writeActivePlaylist(newest.name);
+    // A list made earlier in boot is still current; a later one is rechecked.
+    await this.writeActivePlaylist(newest.name, valid && newest.manifest);
     this.activeVersion = newest.name;
     this.boundBy = 'fallback';
     return true;

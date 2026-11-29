@@ -282,3 +282,25 @@ test('a running record with no valid prepared filler binds nothing at boot', asy
   const unreadable = await context.boot();
   assert.equal(unreadable.getActiveVersion(), null);
 });
+
+// gaulatti/palazzo#74: validating hashes every file and boot is off air, so a
+// restart of a running program reads each prepared version once.
+test('boot of a running program hashes each prepared version once', async (t) => {
+  const context = await station(t);
+  await prepare(context.programRoot, 'v1', '2026-11-01T00:00:00.000Z');
+  await prepare(context.programRoot, 'v2', '2026-11-02T00:00:00.000Z');
+  await fs.writeFile(join(context.programRoot, '.automation-running'), 'running\n');
+  const hashed = t.mock.method(FillerStoreService.prototype, 'sha256File');
+  const filler = await context.boot();
+  assert.equal(filler.getActiveVersion(), 'v2');
+  assert.equal(filler.getRuntimeState().preparedVersions, 2);
+  assert.equal(hashed.mock.callCount(), 2);
+
+  // Restoring a persisted selection reads them once too.
+  await fs.writeFile(join(context.programRoot, '.active-version'), 'v1\n');
+  hashed.mock.resetCalls();
+  const restored = await context.boot();
+  assert.equal(restored.getBoundBy(), 'restored');
+  assert.equal(restored.getActiveVersion(), 'v1');
+  assert.equal(hashed.mock.callCount(), 2);
+});

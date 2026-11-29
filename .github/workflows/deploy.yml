@@ -76,6 +76,7 @@ jobs:
             test -n "${{ vars.PROGRAM_ID }}"
             docker network inspect broadcast-control >/dev/null
             docker volume create palazzo-fillers >/dev/null
+            docker volume create palazzo-liquidsoap-cache >/dev/null
             if docker inspect palazzo-candidate >/dev/null 2>&1 || docker inspect palazzo-rollback >/dev/null 2>&1; then
               echo "A previous Palazzo deployment candidate or rollback container requires operator review"
               exit 1
@@ -92,6 +93,7 @@ jobs:
 
             docker run -d --name palazzo-candidate \
               --network broadcast-control \
+              --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
               --log-driver=local \
               --log-opt max-size=10m \
               --log-opt max-file=3 \
@@ -136,6 +138,7 @@ jobs:
               -e ICECAST_PORT=8000 \
               -e ICECAST_SOURCE_PASSWORD="${{ secrets.ICECAST_SOURCE_PASSWORD }}" \
               --volume palazzo-fillers:/var/lib/palazzo/fillers \
+              --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
               --restart=always \
               --log-driver=local \
               --log-opt max-size=10m \
