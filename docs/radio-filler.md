@@ -176,7 +176,11 @@ A deploy is off air from the old container's stop until the new engine connects
 
 - The Cumulus deploy creates the replacement container before it stops the old
   one, so only its start is off air.
-- Boot validates (hashes) each prepared filler version once.
+- Boot validates (hashes) only the filler version it binds. The others are
+  verified 15 s after the engine starts; until then
+  `palazzo_filler_prepared_versions` counts every version with a ready
+  manifest, and the log line `prepared filler versions verified` marks the
+  exact count.
 - Both deploy paths mount the `palazzo-liquidsoap-cache` volume at
   `/root/.cache/liquidsoap` in the candidate and in production. The candidate
   checks the same script, so production's `liquidsoap --check` and engine start

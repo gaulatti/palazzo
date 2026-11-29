@@ -26,6 +26,8 @@ async function station(t) {
     const filler = new FillerStoreService({ get: (key) => config[key] }, identityRelay);
     const log = t.mock.method(filler.logger, 'log', (message) => logs.push(message));
     await filler.initialize();
+    // The count is exact once the versions are verified, after the engine is up.
+    await filler.verifyPreparedVersions();
     log.mock.restore();
     return filler;
   };
@@ -75,7 +77,7 @@ test('after a restart with a prepared filler and no selection, the first playbac
   assert.equal(filler.getActiveVersion(), null);
   assert.equal(filler.getBoundBy(), null);
   assert.equal(await context.playlist(), '');
-  assert.match(context.logs.join('\n'), /no filler bound at boot: preparedVersions=1/);
+  assert.match(context.logs.join('\n'), /no filler bound at boot\n[\s\S]*preparedVersions=1/);
   const lifecycle = lifecycleFor(filler, context.config);
   lifecycle.startFromPlaybackCommand();
   await filler.bindingTail;
@@ -155,7 +157,7 @@ test('only versions that fail validation exist: nothing is bound and boot still 
   assert.equal(filler.getActiveVersion(), null);
   assert.equal(filler.getBoundBy(), null);
   assert.equal(await context.playlist(), '');
-  assert.match(context.logs.join('\n'), /no filler bound at boot: preparedVersions=0/);
+  assert.match(context.logs.join('\n'), /no filler bound at boot\n[\s\S]*preparedVersions=0/);
   assert.equal(await filler.bindFallback(), false);
 });
 
@@ -256,7 +258,7 @@ test('a program running at shutdown binds the newest valid filler at boot; a sto
   assert.equal(restarted.getActiveVersion(), 'v1');
   assert.equal(restarted.getBoundBy(), 'fallback');
   assert.equal(await context.playlist(), `${artifact}\n`);
-  assert.match(context.logs.join('\n'), /filler bound at boot: version=v1 boundBy=fallback preparedVersions=1/);
+  assert.match(context.logs.join('\n'), /filler bound at boot: version=v1 boundBy=fallback\n[\s\S]*preparedVersions=1/);
   // The record is written once per session.
   await restarted.recordRunning();
 
@@ -267,7 +269,7 @@ test('a program running at shutdown binds the newest valid filler at boot; a sto
   const stopped = await context.boot();
   assert.equal(stopped.getActiveVersion(), null);
   assert.equal(await context.playlist(), '');
-  assert.match(context.logs.join('\n'), /no filler bound at boot: preparedVersions=1/);
+  assert.match(context.logs.join('\n'), /no filler bound at boot\n[\s\S]*preparedVersions=1/);
 });
 
 test('a running record with no valid prepared filler binds nothing at boot', async (t) => {
@@ -283,24 +285,42 @@ test('a running record with no valid prepared filler binds nothing at boot', asy
   assert.equal(unreadable.getActiveVersion(), null);
 });
 
-// gaulatti/palazzo#74: validating hashes every file and boot is off air, so a
-// restart of a running program reads each prepared version once.
-test('boot of a running program hashes each prepared version once', async (t) => {
+// gaulatti/palazzo#74: validating hashes every file and boot is off air, so
+// boot reads only the version it binds; the others are read afterwards.
+test('boot reads only the version it binds; the others are verified afterwards', async (t) => {
   const context = await station(t);
   await prepare(context.programRoot, 'v1', '2026-11-01T00:00:00.000Z');
   await prepare(context.programRoot, 'v2', '2026-11-02T00:00:00.000Z');
+  await prepare(context.programRoot, 'v3', '2026-11-03T00:00:00.000Z', { corrupt: true });
   await fs.writeFile(join(context.programRoot, '.automation-running'), 'running\n');
   const hashed = t.mock.method(FillerStoreService.prototype, 'sha256File');
-  const filler = await context.boot();
-  assert.equal(filler.getActiveVersion(), 'v2');
-  assert.equal(filler.getRuntimeState().preparedVersions, 2);
-  assert.equal(hashed.mock.callCount(), 2);
+  const read = () => hashed.mock.calls.map((call) => call.arguments[0].split('/').at(-2));
+  const boot = async () => {
+    const filler = new FillerStoreService({ get: (key) => context.config[key] }, identityRelay);
+    t.mock.method(filler.logger, 'log', () => {});
+    await filler.initialize();
+    return filler;
+  };
 
-  // Restoring a persisted selection reads them once too.
+  // The newest is tampered with, so the next one is read and bound; v1 is not.
+  const filler = await boot();
+  assert.equal(filler.getActiveVersion(), 'v2');
+  assert.deepEqual(read(), ['v3', 'v2']);
+  assert.equal(filler.getRuntimeState().preparedVersions, 3);
+  await filler.verifyPreparedVersions();
+  assert.equal(filler.getRuntimeState().preparedVersions, 2);
+
+  // A persisted selection reads that version alone.
   await fs.writeFile(join(context.programRoot, '.active-version'), 'v1\n');
   hashed.mock.resetCalls();
-  const restored = await context.boot();
+  const restored = await boot();
   assert.equal(restored.getBoundBy(), 'restored');
-  assert.equal(restored.getActiveVersion(), 'v1');
-  assert.equal(hashed.mock.callCount(), 2);
+  assert.deepEqual(read(), ['v1']);
+
+  // A stopped program reads no file at boot.
+  await restored.deactivate();
+  hashed.mock.resetCalls();
+  const stopped = await boot();
+  assert.equal(stopped.getActiveVersion(), null);
+  assert.deepEqual(read(), []);
 });

@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const { EventEmitter } = require('node:events');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { StreamService } = require('../dist/stream/stream.service');
+const { StreamService, FILLER_VERIFY_DELAY_MS } = require('../dist/stream/stream.service');
 const { PlaybackTelemetryService } = require('../dist/stream/playback-telemetry.service');
 const { commandShim } = require('./command-shim');
 
@@ -147,6 +147,26 @@ test('a script that fails its check while the filler still binds fails startup, 
   await assert.rejects(context.service.onModuleInit(), /invalid script/);
   assert.equal(context.children.length, 0);
 });
+
+for (const outcome of ['succeeds', 'fails']) {
+  test(`the unbound filler versions are verified only after the engine has been up a while, and the check ${outcome}`, async (t) => {
+    const shim = await commandShim(t, 'liquidsoap');
+    await shim.configure({ stdout: 'validated' });
+    const context = await fixture(t);
+    let verified = 0;
+    const errors = [];
+    context.service.logger.error = (message) => errors.push(message);
+    context.service.fillerStore.verifyPreparedVersions = async () => { verified += 1; if (outcome === 'fails') throw new Error('disk'); };
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    await context.service.onModuleInit();
+    t.mock.timers.tick(FILLER_VERIFY_DELAY_MS - 1);
+    assert.equal(verified, 0);
+    t.mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.equal(verified, 1);
+    assert.equal(errors.includes('verifying prepared filler versions failed'), outcome === 'fails');
+  });
+}
 
 test('the service reconnect observer publishes its real bounded dependency metric', async () => {
   const config = { get: () => undefined };

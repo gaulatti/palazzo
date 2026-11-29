@@ -32,6 +32,8 @@ import {
 
 /** Longest the app waits for Liquidsoap to exit after SIGTERM when shutting down. */
 const LIQUIDSOAP_STOP_WAIT_MS = 3_000;
+/** How long after the engine starts the unbound filler versions are verified. */
+export const FILLER_VERIFY_DELAY_MS = 15_000;
 
 const execFileAsync = promisify(execFile);
 
@@ -245,6 +247,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private readonly telnet: LiquidsoapTelnetClient;
   private process: ChildProcess | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
+  private fillerVerifyTimer: NodeJS.Timeout | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
   private stabilityTimer: NodeJS.Timeout | null = null;
   private restartAttempt = 0;
@@ -479,6 +482,14 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
 
     this.startLiquidsoap(scriptPath);
     this.startupPhase("engine_spawned");
+    // The other filler versions are read once the engine is on air, so their
+    // disk reads are not part of the restart (gaulatti/palazzo#74).
+    this.fillerVerifyTimer = setTimeout(() => {
+      this.fillerStore.verifyPreparedVersions().catch(() => {
+        this.logger.error("verifying prepared filler versions failed");
+      });
+    }, FILLER_VERIFY_DELAY_MS);
+    this.fillerVerifyTimer.unref();
 
     const configuredHz = Number(
       this.config.get<string>("TELEMETRY_LEVEL_HZ") ?? 10,
@@ -499,6 +510,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
     if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.fillerVerifyTimer) clearTimeout(this.fillerVerifyTimer);
     if (this.restartTimer) clearTimeout(this.restartTimer);
     if (this.stabilityTimer) clearTimeout(this.stabilityTimer);
     this.telnet.close();
