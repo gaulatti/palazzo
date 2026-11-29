@@ -40,6 +40,8 @@ export const FILLER_VERIFY_DELAY_MS = 15_000;
  * never run. Kept well under the sender's 10 s command timeout (gaulatti/palazzo#74).
  */
 export const ENGINE_START_HOLD_MS = 5_000;
+/** An engine still not ready this long after its spawn stops holding commands; the usual checks answer them. */
+export const ENGINE_START_WINDOW_MS = 15_000;
 
 const execFileAsync = promisify(execFile);
 
@@ -254,9 +256,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private process: ChildProcess | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private fillerVerifyTimer: NodeJS.Timeout | null = null;
-  /** Set from the engine's spawn until it first answers; resolves true if it answered. */
+  /** Set from the engine's spawn until it is ready (control and Icecast); resolves true if it became ready. */
   private engineStarting: Promise<boolean> | null = null;
-  private settleEngineStart: ((answered: boolean) => void) | null = null;
+  private settleEngineStart: ((ready: boolean) => void) | null = null;
+  private engineStartTimer: NodeJS.Timeout | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
   private stabilityTimer: NodeJS.Timeout | null = null;
   private restartAttempt = 0;
@@ -1151,6 +1154,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     this.engineStarting = new Promise((resolve) => {
       this.settleEngineStart = resolve;
     });
+    this.engineStartTimer = setTimeout(() => this.endEngineStart(false), ENGINE_START_WINDOW_MS);
+    this.engineStartTimer.unref();
     child.stdout?.on("data", (data: Buffer) =>
       this.logger.debug(data.toString().trim()),
     );
@@ -1201,11 +1206,13 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         this.telnet.send("palazzo.snapshot"),
         this.telnet.send("palazzo.events"),
       ]);
-      this.endEngineStart(true);
       const snapshot = JSON.parse(snapshotResponse) as LiquidsoapSnapshot;
       const events = JSON.parse(eventsResponse) as LiquidsoapLifecycleEvent[];
       this.telemetry.apply(snapshot, events);
       this.telemetry.observeDependency("telemetry_poll", "success");
+      // Ready as the playback gates mean it: control connected and Icecast connected.
+      const playback = this.telemetry.getState();
+      if (playback.liquidsoap.connected && playback.icecast.connected) this.endEngineStart(true);
     } catch (error) {
       if (error instanceof SyntaxError) {
         this.telemetry.markParseFailure();
@@ -2015,10 +2022,23 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     await rename(temporary, this.playoutJournalPath);
   }
 
-  private endEngineStart(answered: boolean): void {
-    this.settleEngineStart?.(answered);
+  private endEngineStart(ready: boolean): void {
+    if (this.engineStartTimer) clearTimeout(this.engineStartTimer);
+    this.engineStartTimer = null;
+    this.settleEngineStart?.(ready);
     this.settleEngineStart = null;
     this.engineStarting = null;
+  }
+
+  /**
+   * Waits for an engine that is still starting, and answers at once otherwise. A route calls this before its
+   * readiness checks, which refuse while the engine starts (gaulatti/palazzo#74). The bound runs from the call:
+   * the engine is ready within it, or the command is refused with 503 and dropped, so it can never play late.
+   */
+  engineReady(): Promise<void> {
+    const starting = this.engineStarting;
+    if (!starting) return Promise.resolve();
+    return this.heldForEngine(starting, async () => undefined)();
   }
 
   /**
@@ -2033,9 +2053,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       timer = setTimeout(() => resolve(false), ENGINE_START_HOLD_MS);
       timer.unref();
     });
-    const answered = Promise.race([starting, expired]).finally(() => clearTimeout(timer));
+    const ready = Promise.race([starting, expired]).finally(() => clearTimeout(timer));
     return async () => {
-      if (!(await answered) || Date.now() - arrived >= ENGINE_START_HOLD_MS) {
+      if (!(await ready) || Date.now() - arrived >= ENGINE_START_HOLD_MS) {
         this.telemetry.observeDependency("startup_hold", "failure");
         throw new ServiceUnavailableException("the playout engine is still starting");
       }

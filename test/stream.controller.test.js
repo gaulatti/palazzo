@@ -75,6 +75,7 @@ test('program playback enforces program scope and preserves the idempotency key'
   const calls = [];
   const controller = new StreamController(
     {
+      engineReady: async () => undefined,
       playProgramSong: async (...args) => {
         calls.push(['play', ...args]);
         return { ok: true, playbackRequestId: 'song' };
@@ -106,7 +107,7 @@ test('program playback enforces program scope and preserves the idempotency key'
 test('program instant rejects cross-program assets and maps authoritative IDs', async () => {
   const played = [];
   const controller = new StreamController(
-    { playInstant: async (payload) => played.push(payload) },
+    { engineReady: async () => undefined, playInstant: async (payload) => played.push(payload) },
     {
       assertProgram: () => undefined,
       requireReady: () => undefined,

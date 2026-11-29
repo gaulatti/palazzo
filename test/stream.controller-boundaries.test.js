@@ -10,6 +10,7 @@ function fixture() {
   const record = (method) => (...args) => { calls.push([method, ...args]); return { method }; };
   const event = { id: 'boot:1', type: 'track.started', data: { playbackId: 'song' } };
   const service = Object.fromEntries(['stopSong', 'stopAllInstants', 'getMixer', 'updateMixer', 'playInstant'].map((key) => [key, record(key)]));
+  service.engineReady = async () => undefined;
   service.telemetry = { getState: record('state'), subscribe: (cursor) => { calls.push(['subscribe', cursor]); return of(event); } };
   const lifecycle = { assertProgram: (id) => { assert.equal(id, 'program'); calls.push(['scope', id]); }, getState: record('lifecycle'), stop: record('stop'), requireReady: record('ready') };
   const filler = { getPublicState: record('filler'), prepare: record('prepare') };
@@ -102,7 +103,7 @@ test('a song stop with a playbackId is scoped to that playback; without one it i
 // gaulatti/palazzo#64: the instant route refuses an invalid content key and passes a valid one through.
 test('an instant names a valid content key and refuses an invalid one', async () => {
   const calls = [];
-  const service = { playInstant: async (data) => { calls.push(data); return { ok: true }; } };
+  const service = { engineReady: async () => undefined, playInstant: async (data) => { calls.push(data); return { ok: true }; } };
   const lifecycle = { assertProgram: () => undefined, requireReady: () => undefined };
   const controller = new StreamController(service, lifecycle, { getPublicState: () => ({}), prepare: () => ({}) });
   const payload = { url: 'https://example.test/i.mp3', programId: 'program', playbackId: 'p1' };

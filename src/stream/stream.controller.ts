@@ -128,6 +128,7 @@ export class StreamController {
     @Body() data: ProgramSongPayload,
   ) {
     this.lifecycle.assertProgram(programId);
+    await this.streamService.engineReady();
     this.lifecycle.startFromPlaybackCommand();
     return this.streamService.playProgramSong(programId, idempotencyKey, data);
   }
@@ -186,6 +187,7 @@ export class StreamController {
     @Body() data: ProgramInstantPayload,
   ) {
     this.lifecycle.assertProgram(programId);
+    await this.streamService.engineReady();
     this.lifecycle.requireReady();
     if (!data.url) throw new BadRequestException("url is required");
     if (data.programId !== programId) {
