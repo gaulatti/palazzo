@@ -93,6 +93,36 @@ interface RelayToken {
   expiresAt: number;
   /** A URL refused when the token was issued; every request is refused. */
   refused: MediaRefusalReason | null;
+  /** Told the content fingerprint of the upstream answer (gaulatti/palazzo#64), or null when it has none. */
+  onUpstream: ((fingerprint: string | null) => void) | null;
+}
+
+/**
+ * The content fingerprint of an upstream answer (gaulatti/palazzo#64): its ETag when it has one; otherwise its
+ * Last-Modified and the file's length, whichever are present; null when it has none. A file replaced at the same
+ * address changes it, and an unchanged file does not, whether it was read whole or in part.
+ *
+ * On a partial answer (206) Content-Length is the length of the part, not of the file, so the file's length is the
+ * total in Content-Range; a partial answer without that total has no fingerprint.
+ */
+export function contentFingerprint(headers: http.IncomingHttpHeaders, status: number): string | null {
+  const text = (name: string): string | null => {
+    const value = headers[name];
+    return typeof value === "string" && value.trim() ? value.trim() : null;
+  };
+  const etag = text("etag");
+  if (etag) return `etag:${etag}`;
+  const modified = text("last-modified");
+  const length = status === 206 ? totalOfRange(text("content-range")) : text("content-length");
+  if (status === 206 && length === null) return null;
+  if (modified === null && length === null) return null;
+  return `last-modified:${modified ?? ""}|length:${length ?? ""}`;
+}
+
+/** The file's total length from a Content-Range (`bytes first-last/total`), or null when it is not given. */
+function totalOfRange(value: string | null): string | null {
+  const match = value === null ? null : /^bytes \d+-\d+\/(\d+)$/.exec(value);
+  return match ? match[1] : null;
 }
 
 const defaultResolve: ResolveAll = (hostname) =>
@@ -221,6 +251,7 @@ export class MediaRelay implements OnModuleInit, OnModuleDestroy {
     url: string,
     path: MediaFetchPath,
     ttlMs: number,
+    onUpstream: ((fingerprint: string | null) => void) | null = null,
   ): Promise<string> {
     if (!this.server) throw new Error("media relay is not started");
     let refused: MediaRefusalReason | null = null;
@@ -252,6 +283,7 @@ export class MediaRelay implements OnModuleInit, OnModuleDestroy {
       path,
       expiresAt: now + Math.max(0, ttlMs),
       refused,
+      onUpstream,
     });
     while (this.tokens.size > MAX_RELAY_TOKENS) {
       // Look-ahead preflight tokens go first, oldest first, so a burst of
@@ -433,6 +465,12 @@ export class MediaRelay implements OnModuleInit, OnModuleDestroy {
       if (status >= 300 && status < 400) throw new MediaRefusal("redirect");
       if (status !== 200 && status !== 206)
         throw new MediaRefusal("http_status");
+      // The content the upstream answer carries, reported to the play that asked for it. An observer never fails the relay.
+      try {
+        entry.onUpstream?.(contentFingerprint(upstream.headers, status));
+      } catch {
+        // Ignored on purpose: a caller's bookkeeping must not change what is relayed.
+      }
       const type = mediaType(upstream.headers["content-type"]);
       if (!type || !isAudioMediaType(type))
         throw new MediaRefusal("content_type");

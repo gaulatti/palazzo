@@ -312,7 +312,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     return parseTrailingSilence(stderr);
   };
   /** The cue-out measured for a source URL (null: play whole), bounded and oldest first out. */
-  private readonly itemCueOuts = new Map<string, { cue: number | null; at: number }>();
+  // `content` is the fingerprint of the file measured (gaulatti/palazzo#64); null when its answer had none.
+  private readonly itemCueOuts = new Map<string, { cue: number | null; at: number; content: string | null }>();
   private readonly itemCueMeasuring = new Map<string, Promise<void>>();
   private mixerState: MixerState = {
     mainVolume: 1,
@@ -884,6 +885,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         data.url,
         "instant",
         this.songRequestTimeoutMs,
+        this.contentObserver(data.url),
       );
       const uri = this.annotatedUri(target, {
         palazzo_request_id: playbackRequestId,
@@ -1390,7 +1392,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         let annotated = false;
         try {
           const bumperUri = this.annotatedUri(
-            await this.relayed(bumper.url, "instant", limit * 1000),
+            await this.relayed(bumper.url, "instant", limit * 1000, this.contentObserver(bumper.url)),
             this.bumperMetadata(bumper, known ? cueAnnotations(known.cue) : { ...NO_FILE_CUE }),
           );
           annotated = true;
@@ -1547,9 +1549,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     url: string,
     path: MediaFetchPath,
     ttlMs: number,
+    onUpstream: ((fingerprint: string | null) => void) | null = null,
   ): Promise<string> {
     this.assertMediaUrl(url);
-    return this.relay.issue(url.trim(), path, ttlMs);
+    return this.relay.issue(url.trim(), path, ttlMs, onUpstream);
   }
 
   private assertMediaUrl(url: string): void {
@@ -1580,10 +1583,32 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     return { ...NO_FILE_CUE };
   }
 
-  /** The measurement standing for an item, if any (null cue: it plays whole). */
+  /**
+   * The measurement standing for an item, if any (null cue: it plays whole). A measurement of a file that had a
+   * content fingerprint stands while the plays report the same content (gaulatti/palazzo#64); one without a
+   * fingerprint keeps the address key and its lifetime.
+   */
   private knownItemCue(sourceUrl: string): { cue: number | null } | undefined {
     const known = this.itemCueOuts.get(this.itemCueKey(sourceUrl));
-    return known && Date.now() - known.at < ITEM_CUE_TTL_MS ? known : undefined;
+    if (!known) return undefined;
+    if (known.content !== null) return known;
+    return Date.now() - known.at < ITEM_CUE_TTL_MS ? known : undefined;
+  }
+
+  /**
+   * Watches the content a play's own fetch reports (gaulatti/palazzo#64). Different content drops the measurement,
+   * so the next play measures the file again. It runs when the relay reads the file, after the play was annotated,
+   * so the play that found the change still uses the measurement it was given.
+   */
+  private contentObserver(sourceUrl: string): (fingerprint: string | null) => void {
+    // The key is computed only when the relay reads the file, so an invalid URL is refused by the relay first.
+    return (fingerprint) => {
+      const key = this.itemCueKey(sourceUrl);
+      const known = this.itemCueOuts.get(key);
+      if (!known || known.content === fingerprint) return;
+      this.itemCueOuts.delete(key);
+      this.logger.log({ event: "item.trim.content_changed" });
+    };
   }
 
   private bumperMetadata(bumper: ProgramAsset, cue: Record<string, string>): Record<string, string> {
@@ -1631,7 +1656,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         left >= MIN_RECUE_SECONDS &&
         (await this.serializeOperation(async () => {
           const uri = this.annotatedUri(
-            await this.relayed(bumper.url, "instant", left * 1000),
+            await this.relayed(bumper.url, "instant", left * 1000, this.contentObserver(bumper.url)),
             this.bumperMetadata(bumper, cueAnnotations(cue)),
           );
           const answer = await this.telnet.send(
@@ -1661,14 +1686,17 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     if (running) return running;
     const task = (async () => {
       try {
-        const target = await this.relayed(sourceUrl.trim(), "instant", ITEM_TRIM_MEASURE_TIMEOUT_MS);
+        let content: string | null = null;
+        const target = await this.relayed(sourceUrl.trim(), "instant", ITEM_TRIM_MEASURE_TIMEOUT_MS, (fingerprint) => {
+          content = fingerprint;
+        });
         const cue = cueOutSeconds(await this.trailingSilenceProbe(target, ITEM_TRIM_MEASURE_TIMEOUT_MS));
         this.itemCueOuts.delete(key);
         if (this.itemCueOuts.size >= ITEM_CUE_CACHE_ENTRIES) {
           // The map is full, so it has a first key: the oldest measurement goes.
           this.itemCueOuts.delete(this.itemCueOuts.keys().next().value as string);
         }
-        this.itemCueOuts.set(key, { cue, at: Date.now() });
+        this.itemCueOuts.set(key, { cue, at: Date.now(), content });
       } catch (error) {
         this.telemetry.observeItemTrim(kind, "failed");
         this.logger.warn({
