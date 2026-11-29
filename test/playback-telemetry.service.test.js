@@ -540,6 +540,28 @@ test('reports whether the live input is on the air (gaulatti/palazzo#48)', () =>
 });
 
 // gaulatti/palazzo#70: live input changes are events, and every heartbeat carries the current reading.
+test('names a rejected live publisher, counts it once, and clears it (gaulatti/palazzo#73)', async () => {
+  const telemetry = service();
+  const changes = () => telemetry.replay.filter((event) => event.type === 'live.changed').map((event) => event.data);
+  let sequence = 0;
+  const apply = (over) => telemetry.apply(snapshot({ liquidsoap_sequence: ++sequence, playing: false, live_on_air: false, ...over }), []);
+
+  apply({ live_rejected: '', live_rejections: 0 });
+  assert.deepEqual(telemetry.getState().live, { onAir: false });
+  apply({ live_rejected: 'no-audio', live_rejections: 1 });
+  apply({ live_rejected: 'no-audio', live_rejections: 1 });
+  assert.deepEqual(telemetry.getState().live, { onAir: false, rejected: 'no-audio' });
+  assert.match(await telemetry.renderMetrics(), /^palazzo_live_input_rejected_total 1$/m);
+  apply({ live_on_air: true, live_rejected: '', live_rejections: 1 });
+  assert.deepEqual(telemetry.getState().live, { onAir: true });
+  assert.deepEqual(changes(), [{ onAir: false, rejected: 'no-audio' }, { onAir: true }]);
+
+  // Liquidsoap restarted: its count starts again and everything in it is new.
+  apply({ live_rejected: 'no-audio', live_rejections: 2 });
+  apply({ live_rejected: '', live_rejections: 1 });
+  assert.match(await telemetry.renderMetrics(), /^palazzo_live_input_rejected_total 3$/m);
+});
+
 test('emits live.changed on each live transition and carries liveOnAir on every heartbeat', () => {
   const telemetry = service();
   telemetry.setLiquidsoapRunning(true);

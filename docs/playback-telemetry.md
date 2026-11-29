@@ -42,6 +42,52 @@ Alcantara's rotation watchdog (gaulatti/alcantara#230), checks `live.onAir`
 first. It comes from Liquidsoap's own readiness of the raw input
 (`source.is_ready(live_input)`), the same signal that holds the filler off.
 
+The input is an RTMP listener (`input.ffmpeg`, `format="live_flv"`, on its own
+clock, with the default 5 s `max_buffer`). FFmpeg reads at most
+`LIVE_PROBE_MICROSECONDS` (0.5 s, `src/stream/liquidsoap-script.ts`) to identify
+the stream before the input is ready (gaulatti/palazzo#73). Its default waits
+about 5 s on a live FLV stream, which was nearly all of the delay from a
+publisher connecting to `live.onAir`. After a publisher leaves, the listener
+opens again within the input's 2 s poll delay, and a connection before then is
+refused. `test/runtime/verify-live.sh` checks on the real image that a publisher
+is on air quickly, a second one is refused and a disconnect takes it off air.
+
+### Publisher contract
+
+**Audio must arrive within 0.5 s of connecting**, from the first packets. The
+station's publisher is the contribution worker, which sends AAC 48 kHz mono and
+nothing else. A publisher that sends video with audio starting later, or no
+audio, cannot be identified within the probe and is **refused**: its connection
+is closed (it sees a reset), it never goes on air, and until 30 s after its last
+attempt the playback state reads
+
+```json
+"live": { "onAir": false, "rejected": "no-audio" }
+```
+
+so a desk can say "live input rejected: no audio". `live.changed` carries the
+same `live` object, `rejected` is absent otherwise, an accepted publisher clears
+it at once, and `palazzo_live_input_rejected_total` counts refusals. Retrying
+does not help such a publisher: it has to send its audio from the start.
+Closing the connection takes a full garbage collection in Liquidsoap, which
+2.4.5 needs because it leaves a connection it could not decode open.
+
+Measured on a local station (2026-11-28, AAC 48 kHz mono over FLV, five
+connects each):
+
+| | default probe | 0.5 s probe |
+|---|---|---|
+| connect → `live.onAir` | 5.12 to 5.31 s | 0.54 to 0.65 s |
+| connect → first audio on Icecast | 5.22 to 5.53 s | 0.76 to 0.94 s |
+| publisher ends → `live.onAir` false | 0.05 to 0.14 s | 0.04 to 0.09 s |
+
+The delay from the pusher's audio to Palazzo's output is the same with both, so
+the longer probe was not a jitter cushion. Over 10 minutes with 50 ms ± 100 ms
+delay and 2 % loss on the live input alone (netem on loopback), both stalled
+alike: 1534 and 1548 stalls over 150 ms, 363 and 364 s in total, longest 1.4 s
+each, and neither disconnected; connect to ready was 6.6 s and 1.9 s. A smaller
+`max_buffer` did not change the start and was left at its default.
+
 Live input changes also arrive as events, so a client never has to wait for a
 snapshot (gaulatti/palazzo#70):
 

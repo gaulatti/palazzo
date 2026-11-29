@@ -78,7 +78,7 @@ test("generates a private authoritative telemetry script", () => {
     script,
     /source\.is_ready\(instants_requests\) then\n\s*filler_last_on_air := time\(\)/,
   );
-  assert.doesNotMatch(script, /live_input|input\.rtmp/);
+  assert.doesNotMatch(script, /live_input|input\.rtmp|live_flv/);
   assert.match(script, /live_on_air=false,/);
   assert.match(script, /interactive\.float\("palazzo_song_volume", 1\.\)/);
   assert.match(script, /interactive\.float\("palazzo_instant_volume", 1\.\)/);
@@ -139,8 +139,55 @@ test("escapes user-controlled Liquidsoap string values", () => {
   assert.match(script, /name="Name\\"\\nnext"/);
   assert.match(
     script,
-    /input\.rtmp\("rtmp:\/\/example\.test\/live\\"\\nnext"\)/,
+    /live_input = input\.ffmpeg\(.*, "rtmp:\/\/example\.test\/live\\"\\nnext"\)/,
   );
+});
+
+// gaulatti/palazzo#73: the live input is ready as soon as half a second identifies it, and is otherwise the
+// input input.rtmp builds: a listening live_flv input on its own clock with the default buffer.
+test("bounds how long the live input is probed before it is ready", () => {
+  const script = buildLiquidsoapScript({
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "fixture-value",
+    mount: "/stream",
+    streamName: "Fixture",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+    rtmpUrl: "rtmp://example.test/live",
+  });
+
+  assert.ok(
+    script.includes(
+      'live_input = input.ffmpeg(format="live_flv", self_sync=true, int_args=[("listen", 1), ("analyzeduration", 500000)], "rtmp://example.test/live")',
+    ),
+  );
+  assert.doesNotMatch(script, /max_buffer|input\.rtmp\(/);
+});
+
+// gaulatti/palazzo#73: a publisher the probe cannot use is closed and named, and only that: on_error also reports
+// every normal end.
+test("closes and names a live publisher with no audio within the probe", () => {
+  const options = {
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "fixture-value",
+    mount: "/stream",
+    streamName: "Fixture",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+  };
+  const script = buildLiquidsoapScript({ ...options, rtmpUrl: "rtmp://example.test/live" });
+  assert.match(script, /if not live_connected\(\) and \(message == "Avutil\.Error\(Invalid argument\)" or string\.contains\(substring="cannot produce content of type", message\)\) then/);
+  assert.match(script, /thread\.run\(delay=0\.5, fun \(\) -> runtime\.gc\.full_major\(\)\)/);
+  assert.match(script, /time\(\) - live_rejected_at\(\) < 30\. then "no-audio" else ""/);
+  assert.match(script, /live_rejected=live_rejected\(\),\n\s*live_rejections=live_rejections\(\),/);
+
+  const without = buildLiquidsoapScript(options);
+  assert.doesNotMatch(without, /gc\.full_major|live_connected/);
+  assert.match(without, /live_rejected="",\n\s*live_rejections=0,/);
 });
 
 test("counts a live RTMP input on the air as presence for the filler", () => {
@@ -160,14 +207,14 @@ test("counts a live RTMP input on the air as presence for the filler", () => {
   // mksafe wrapper is what the mix hears.
   assert.match(
     script,
-    /live_input = input\.rtmp\("rtmp:\/\/example\.test\/live"\)\nlive = mksafe\(live_input\)/,
+    /live_input = input\.ffmpeg\(.*, "rtmp:\/\/example\.test\/live"\)\nlive = mksafe\(live_input\)/,
   );
   assert.match(
     script,
     /source\.is_ready\(instants_requests\) or source\.is_ready\(live_input\) then\n\s*filler_last_on_air := time\(\)/,
   );
   assert.ok(
-    script.indexOf("live_input = input.rtmp") <
+    script.indexOf("live_input = input.ffmpeg") <
       script.indexOf("filler_last_on_air = ref"),
     "the live input is defined before the presence check reads it",
   );
