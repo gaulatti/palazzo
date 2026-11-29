@@ -118,6 +118,36 @@ test('failed script validation never spawns an unchecked long-lived engine', asy
   assert.equal(context.children.length, 0);
 });
 
+// gaulatti/palazzo#74: on the station the filler binding and the script check each take seconds, and every one is off air.
+test('the script is checked while the filler binds, and the engine waits for both', async (t) => {
+  const shim = await commandShim(t, 'liquidsoap');
+  await shim.configure({ stdout: 'validated' });
+  const context = await fixture(t);
+  let bound;
+  context.service.fillerStore.initialize = () => new Promise((resolve) => { bound = resolve; });
+  const phases = [];
+  context.service.logger.log = (message) => { if (message?.event === 'startup.phase') phases.push(message.phase); };
+  const starting = context.service.onModuleInit();
+  // The check finishes with the filler still binding, and nothing is spawned yet.
+  for (let i = 0; i < 500 && !phases.includes('script_checked'); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(phases, ['script_checked']);
+  assert.deepEqual(await shim.arguments(), ['--check', '/tmp/palazzo/stream.liq']);
+  assert.equal(context.children.length, 0);
+  bound();
+  await starting;
+  assert.equal(context.children.length, 1);
+  assert.deepEqual(phases, ['script_checked', 'filler_ready', 'engine_spawned']);
+});
+
+test('a script that fails its check while the filler still binds fails startup, once the filler is done', async (t) => {
+  const shim = await commandShim(t, 'liquidsoap');
+  await shim.configure({ code: 1, stderr: 'invalid script' });
+  const context = await fixture(t);
+  context.service.fillerStore.initialize = () => new Promise((resolve) => setTimeout(resolve, 500));
+  await assert.rejects(context.service.onModuleInit(), /invalid script/);
+  assert.equal(context.children.length, 0);
+});
+
 test('the service reconnect observer publishes its real bounded dependency metric', async () => {
   const config = { get: () => undefined };
   const telemetry = new PlaybackTelemetryService(config);

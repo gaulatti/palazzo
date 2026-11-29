@@ -421,11 +421,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async onModuleInit(): Promise<void> {
-    await this.fillerStore.initialize();
-    await this.loadPlayoutJournal();
-    await this.telemetry.initialize();
-    const mount = this.config.get<string>("ICECAST_MOUNT") ?? "/stream";
+  /** Writes the station's script and checks it with the bundled engine; answers its path. */
+  private async prepareScript(mount: string): Promise<string> {
     const port = Number(this.config.get<string>("ICECAST_PORT") ?? 8000);
     const password =
       this.config.get<string>("ICECAST_SOURCE_PASSWORD") ?? "hackme";
@@ -456,8 +453,32 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     await execFileAsync("liquidsoap", ["--check", scriptPath], {
       timeout: 30_000,
     });
+    return scriptPath;
+  }
+
+  /** One line per start-up phase, with the time since the process started (gaulatti/palazzo#74). */
+  private startupPhase(phase: "script_checked" | "filler_ready" | "engine_spawned"): void {
+    this.logger.log({ event: "startup.phase", phase, msSinceProcessStart: Math.round(process.uptime() * 1_000) });
+  }
+
+  async onModuleInit(): Promise<void> {
+    const mount = this.config.get<string>("ICECAST_MOUNT") ?? "/stream";
+    // The script is written and checked while the filler is verified and bound: it needs only the filler playlist's
+    // path, and on the station each takes seconds that were off air one after the other (gaulatti/palazzo#74).
+    const checked = this.prepareScript(mount).then((path) => {
+      this.startupPhase("script_checked");
+      return path;
+    });
+    // Awaited below; without this a failure while the filler binds would be reported as unhandled.
+    checked.catch(() => undefined);
+    await this.fillerStore.initialize();
+    this.startupPhase("filler_ready");
+    await this.loadPlayoutJournal();
+    await this.telemetry.initialize();
+    const scriptPath = await checked;
 
     this.startLiquidsoap(scriptPath);
+    this.startupPhase("engine_spawned");
 
     const configuredHz = Number(
       this.config.get<string>("TELEMETRY_LEVEL_HZ") ?? 10,
