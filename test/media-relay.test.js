@@ -527,3 +527,25 @@ test('reports the upstream content fingerprint to the read, and an observer that
   assert.equal(again.status, 200);
   assert.equal(again.body.toString(), 'ID3 relay test audio');
 });
+
+// gaulatti/palazzo#83 review: a partial answer with no total reports nothing, so it cannot read as a change.
+test('a partial answer that names no total is not reported to its read', async (t) => {
+  const { port } = await origin(t, (req, res) => {
+    if (req.headers.range) {
+      res.writeHead(206, { 'content-type': 'audio/mpeg', 'last-modified': 'Wed, 01 Jan 2026 00:00:00 GMT', 'content-range': 'bytes 4-7/*', 'content-length': '4' });
+      res.end('ID3 ');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'audio/mpeg', 'last-modified': 'Wed, 01 Jan 2026 00:00:00 GMT', 'content-length': '20' });
+    res.end('ID3 relay test audio');
+  });
+  const { relay } = await relayFor(t, port, { 'media.example.test': [PUBLIC] });
+  const seen = [];
+  const observe = (fingerprint) => seen.push(fingerprint);
+  await get(await relay.issue('https://media.example.test/a.mp3', 'instant', 5_000, observe), { headers: { range: 'bytes=4-7' } });
+  assert.deepEqual(seen, []);
+  await get(await relay.issue('https://media.example.test/a.mp3', 'instant', 5_000, observe));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0], 'last-modified:Wed, 01 Jan 2026 00:00:00 GMT|length:20');
+});
+

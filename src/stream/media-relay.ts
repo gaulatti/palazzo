@@ -105,7 +105,10 @@ interface RelayToken {
  * On a partial answer (206) Content-Length is the length of the part, not of the file, so the file's length is the
  * total in Content-Range; a partial answer without that total has no fingerprint.
  */
-export function contentFingerprint(headers: http.IncomingHttpHeaders, status: number): string | null {
+export function contentFingerprint(
+  headers: http.IncomingHttpHeaders,
+  status: number,
+): string | null {
   const text = (name: string): string | null => {
     const value = headers[name];
     return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -113,7 +116,10 @@ export function contentFingerprint(headers: http.IncomingHttpHeaders, status: nu
   const etag = text("etag");
   if (etag) return `etag:${etag}`;
   const modified = text("last-modified");
-  const length = status === 206 ? totalOfRange(text("content-range")) : text("content-length");
+  const length =
+    status === 206
+      ? totalOfRange(text("content-range"))
+      : text("content-length");
   if (status === 206 && length === null) return null;
   if (modified === null && length === null) return null;
   return `last-modified:${modified ?? ""}|length:${length ?? ""}`;
@@ -467,7 +473,10 @@ export class MediaRelay implements OnModuleInit, OnModuleDestroy {
         throw new MediaRefusal("http_status");
       // The content the upstream answer carries, reported to the play that asked for it. An observer never fails the relay.
       try {
-        entry.onUpstream?.(contentFingerprint(upstream.headers, status));
+        const fingerprint = contentFingerprint(upstream.headers, status);
+        // A partial answer that names no total says nothing about the file: it is not reported, so it cannot read as a change.
+        if (fingerprint !== null || status !== 206)
+          entry.onUpstream?.(fingerprint);
       } catch {
         // Ignored on purpose: a caller's bookkeeping must not change what is relayed.
       }
