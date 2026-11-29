@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# gaulatti/palazzo#73: a real publisher into a real station. The live input is on air quickly, a second publisher is
-# refused, and a disconnect takes it off air. Disposable; no production credentials.
+# gaulatti/palazzo#73: a real publisher into a real station. The live input is on air quickly and heard, a second
+# publisher is refused, and a disconnect takes it off air. A publisher with no audio within the probe is closed and
+# named. Disposable; no production credentials.
 set -euo pipefail
 station_image="${1:-palazzo:ci}"
 live_container="palazzo-live-${RANDOM}-${RANDOM}"
@@ -33,6 +34,24 @@ await_on_air() {
   done
   return 1
 }
+output_heard() { state | jq --exit-status '.levels.output.rms > 0.02' >/dev/null; }
+# A publisher the probe cannot use: $1 names it, the rest are its ffmpeg inputs and codecs. It must be reset (not left
+# sending into nothing), never on air, and named in the live state.
+refused() {
+  local what="$1"
+  shift
+  local started
+  started=$(now_ms)
+  if docker exec "$live_container" ffmpeg -hide_banner -loglevel error -re "$@" -t 20 \
+    -f flv rtmp://127.0.0.1:1935/live/contribution >/dev/null 2>&1; then
+    fail "$what: the publisher was left connected"
+  fi
+  local took=$(($(now_ms) - started))
+  [ "$took" -lt 10000 ] || fail "$what: closed only after $took ms"
+  state | jq --exit-status '.live.onAir == false and .live.rejected == "no-audio"' >/dev/null || fail "$what: not named"
+  echo "live check: $what closed after $took ms and named"
+  sleep 3
+}
 publish() {
   docker exec "$live_container" ffmpeg -hide_banner -loglevel error -re \
     -f lavfi -i sine=frequency=440:sample_rate=48000 -ac 1 -c:a aac -t "$1" \
@@ -52,6 +71,9 @@ for cycle in 1 2; do
   # Under 2 s on an idle machine; 4 s allows for a loaded runner and is still under the 5 s an unbounded probe takes.
   await_on_air true 4 || fail "cycle $cycle: not on air within 4 s of the publisher starting"
   echo "live check: cycle $cycle on air after $(($(now_ms) - started)) ms"
+  state | jq --exit-status '.live | has("rejected") | not' >/dev/null || fail "cycle $cycle: still named as rejected"
+  sleep 1
+  output_heard || fail "cycle $cycle: on air but silent"
   if publish 2 >/dev/null 2>&1; then fail 'a second publisher was accepted'; fi
   test "$(state | jq -r '.live.onAir')" = true || fail 'the second publisher took the first one off air'
   wait "$publisher" || fail 'the publisher was cut off'
@@ -59,4 +81,20 @@ for cycle in 1 2; do
   # The input opens its listener again after its poll delay.
   sleep 3
 done
+# Audio that starts 2 s after the video, and video with no audio: refused, by contract (docs/playback-telemetry.md).
+video=(-f lavfi -i testsrc=size=640x360:rate=30)
+refused 'late audio' "${video[@]}" -itsoffset 2 -f lavfi -i sine=frequency=440:sample_rate=48000 \
+  -c:v libx264 -preset ultrafast -g 300 -c:a aac -ac 1
+refused 'video only' "${video[@]}" -c:v libx264 -preset ultrafast
+
+# The input still takes a good publisher afterwards, and the station kept streaming.
+publish 8 &
+publisher=$!
+await_on_air true 4 || fail 'not on air after a refused publisher'
+sleep 1
+output_heard || fail 'silent after a refused publisher'
+state | jq --exit-status '.live | has("rejected") | not' >/dev/null || fail 'still named as rejected'
+wait "$publisher" || fail 'the publisher after a refusal was cut off'
+state | jq --exit-status '.icecast.connected == true and .liquidsoap.connected == true' >/dev/null || fail 'station lost'
+curl --fail --silent "$station_api"/metrics | grep -x 'palazzo_live_input_rejected_total 2' >/dev/null || fail 'rejections not counted'
 echo 'live check passed'

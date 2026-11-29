@@ -52,6 +52,26 @@ opens again within the input's 2 s poll delay, and a connection before then is
 refused. `test/runtime/verify-live.sh` checks on the real image that a publisher
 is on air quickly, a second one is refused and a disconnect takes it off air.
 
+### Publisher contract
+
+**Audio must arrive within 0.5 s of connecting**, from the first packets. The
+station's publisher is the contribution worker, which sends AAC 48 kHz mono and
+nothing else. A publisher that sends video with audio starting later, or no
+audio, cannot be identified within the probe and is **refused**: its connection
+is closed (it sees a reset), it never goes on air, and until 30 s after its last
+attempt the playback state reads
+
+```json
+"live": { "onAir": false, "rejected": "no-audio" }
+```
+
+so a desk can say "live input rejected: no audio". `live.changed` carries the
+same `live` object, `rejected` is absent otherwise, an accepted publisher clears
+it at once, and `palazzo_live_input_rejected_total` counts refusals. Retrying
+does not help such a publisher: it has to send its audio from the start.
+Closing the connection takes a full garbage collection in Liquidsoap, which
+2.4.5 needs because it leaves a connection it could not decode open.
+
 Measured on a local station (2026-11-28, AAC 48 kHz mono over FLV, five
 connects each):
 

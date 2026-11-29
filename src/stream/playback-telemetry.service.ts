@@ -76,6 +76,8 @@ export interface LiquidsoapSnapshot {
   output_rms: number;
   output_peak: number;
   live_on_air?: boolean;
+  live_rejected?: string;
+  live_rejections?: number;
   icecast_connected: boolean;
   sampled_at: number;
 }
@@ -171,7 +173,9 @@ export interface PlaybackState {
   // gaulatti/palazzo#48: whether the live RTMP input is on the air. Always
   // false when the station has no RTMP_URL. Status stays 'idle' during a live
   // show, so a reader that acts on 'idle' checks this first.
-  live: { onAir: boolean };
+  // `rejected` is present while a publisher was lately refused: it sent no audio
+  // within the input's probe (gaulatti/palazzo#73).
+  live: { onAir: boolean; rejected?: 'no-audio' };
   // What this Palazzo supports beyond the base contract. `next.bumper` (gaulatti/palazzo#50): PUT
   // /playback/next takes an optional `bumper` spot played before the announced song.
   capabilities: string[];
@@ -258,6 +262,10 @@ export class PlaybackTelemetryService {
   private levels: AudioLevels = emptyLevels();
   private icecastConnected = false;
   private liveOnAir = false;
+  private liveRejected: 'no-audio' | null = null;
+  // Liquidsoap's own count since it started, and the total across its restarts.
+  private liveRejectionsSeen = 0;
+  private liveRejections = 0;
   private readonly replay: PlaybackEvent[] = [];
   private readonly snapshotByEventId = new Map<string, PlaybackState>();
   private readonly live = new Subject<PlaybackEvent>();
@@ -556,9 +564,17 @@ export class PlaybackTelemetryService {
     };
     this.icecastConnected = snapshot.icecast_connected === true;
     const liveWasOnAir = this.liveOnAir;
+    const liveWasRejected = this.liveRejected;
     this.liveOnAir = snapshot.live_on_air === true;
+    this.liveRejected = snapshot.live_rejected === 'no-audio' ? 'no-audio' : null;
+    const rejections = snapshot.live_rejections ?? 0;
+    // A lower count means Liquidsoap restarted: all of it is new.
+    this.liveRejections +=
+      rejections >= this.liveRejectionsSeen ? rejections - this.liveRejectionsSeen : rejections;
+    this.liveRejectionsSeen = rejections;
     // live.changed (gaulatti/palazzo#70): every transition, at the poll that sees it, so no client waits for a snapshot.
-    if (this.liveOnAir !== liveWasOnAir) this.emit('live.changed', { onAir: this.liveOnAir });
+    if (this.liveOnAir !== liveWasOnAir || this.liveRejected !== liveWasRejected)
+      this.emit('live.changed', { ...this.liveReading() });
 
     if (now - this.lastLevelEventAt >= LEVEL_EVENT_INTERVAL_MS) {
       this.lastLevelEventAt = now;
@@ -583,6 +599,12 @@ export class PlaybackTelemetryService {
         liveOnAir: this.liveOnAir,
       });
     }
+  }
+
+  private liveReading(): PlaybackState['live'] {
+    return this.liveRejected
+      ? { onAir: this.liveOnAir, rejected: this.liveRejected }
+      : { onAir: this.liveOnAir };
   }
 
   setLiquidsoapRunning(running: boolean): void {
@@ -843,7 +865,7 @@ export class PlaybackTelemetryService {
       positionSeconds: this.positionSeconds,
       remainingSeconds: this.remainingSeconds,
       levels: this.levels,
-      live: { onAir: this.liveOnAir },
+      live: this.liveReading(),
       capabilities: [...PALAZZO_CAPABILITIES],
     };
   }
@@ -1453,6 +1475,9 @@ export class PlaybackTelemetryService {
       '# HELP palazzo_silent_song_starts_total Songs ended because their deck was still silent (under -60 dBFS relative to the song volume) 1 s after they started.',
       '# TYPE palazzo_silent_song_starts_total counter',
       `palazzo_silent_song_starts_total ${this.silentSongStarts}`,
+      '# HELP palazzo_live_input_rejected_total Live input publishers refused because no audio arrived within the probe.',
+      '# TYPE palazzo_live_input_rejected_total counter',
+      `palazzo_live_input_rejected_total ${this.liveRejections}`,
       '# HELP palazzo_song_command_prepare_total How a song command\'s preparation ended (gaulatti/palazzo#66): ready (resolved before the cut), fallback (not ready within the limit, cut anyway) or failed (not resolvable, cut anyway).',
       '# TYPE palazzo_song_command_prepare_total counter',
       ...COMMAND_PREPARE_RESULTS.map(

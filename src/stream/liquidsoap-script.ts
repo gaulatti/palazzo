@@ -44,14 +44,45 @@ export const BUMPER_LEAD_SECONDS = "0.12";
  */
 export const LIVE_PROBE_MICROSECONDS = 500_000;
 
+/** How long a rejected publisher stays named in the live state after its last rejection. */
+export const LIVE_REJECTED_SECONDS = 30;
+
+/**
+ * The live input, with what happens to a publisher the probe cannot use (gaulatti/palazzo#73). No audio within the
+ * probe (video only, or audio starting late) fails to decode before the input connects, and Liquidsoap 2.4.5 leaves
+ * that connection open: the publisher keeps sending into nothing. A full collection finalises it, so the publisher is
+ * reset and sees the failure. `on_error` also reports every normal end and shutdown, so only these two failures count.
+ */
+const liveInputScript = (url: string): string => `# input.rtmp is this input.ffmpeg without the probe bound; its buffer and clock are unchanged.
+live_input = input.ffmpeg(format="live_flv", self_sync=true, int_args=[("listen", 1), ("analyzeduration", ${LIVE_PROBE_MICROSECONDS})], "${liqString(url)}")
+live = mksafe(live_input)
+live_connected = ref(false)
+live_rejected_at = ref(0.)
+live_rejections = ref(0)
+live_input.on_connect(synchronous=true, fun () -> begin
+  live_connected := true
+  live_rejected_at := 0.
+end)
+live_input.on_disconnect(synchronous=true, fun () -> live_connected := false)
+live_input.on_error(synchronous=false, fun (failure) -> begin
+  message = error.message(failure)
+  if not live_connected() and (message == "Avutil.Error(Invalid argument)" or string.contains(substring="cannot produce content of type", message)) then
+    live_rejected_at := time()
+    live_rejections := live_rejections() + 1
+    log.important("live input rejected: no audio within the probe; closing the connection")
+    thread.run(delay=0.5, fun () -> runtime.gc.full_major())
+  end
+end)
+def live_rejected()
+  if live_rejected_at() > 0. and time() - live_rejected_at() < ${LIVE_REJECTED_SECONDS}. then "no-audio" else "" end
+end`;
+
 export function buildLiquidsoapScript(
   options: LiquidsoapScriptOptions,
 ): string {
-  const rtmpInput = options.rtmpUrl
-    ? // input.rtmp is this input.ffmpeg without the probe bound; its buffer and clock are unchanged.
-      `live_input = input.ffmpeg(format="live_flv", self_sync=true, int_args=[("listen", 1), ("analyzeduration", ${LIVE_PROBE_MICROSECONDS})], "${liqString(options.rtmpUrl)}")
-live = mksafe(live_input)`
-    : "";
+  const rtmpInput = options.rtmpUrl ? liveInputScript(options.rtmpUrl) : "";
+  const liveRejected = options.rtmpUrl ? "live_rejected()" : '""';
+  const liveRejections = options.rtmpUrl ? "live_rejections()" : "0";
   const rtmpSource = options.rtmpUrl ? ", live" : "";
   const livePresence = options.rtmpUrl ? " or source.is_ready(live_input)" : "";
   const liveOnAir = options.rtmpUrl ? "source.is_ready(live_input)" : "false";
@@ -1594,6 +1625,8 @@ server.register(
       output_rms=finite_level(get_rms()),
       output_peak=finite_level(get_peak()),
       live_on_air=${liveOnAir},
+      live_rejected=${liveRejected},
+      live_rejections=${liveRejections},
       icecast_connected=icecast_connected(),
       sampled_at=time()
     })
