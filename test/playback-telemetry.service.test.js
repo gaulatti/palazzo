@@ -562,6 +562,22 @@ test('names a rejected live publisher, counts it once, and clears it (gaulatti/p
   assert.match(await telemetry.renderMetrics(), /^palazzo_live_input_rejected_total 3$/m);
 });
 
+test('counts every refusal of a restarted engine, even when its count has already caught up', async () => {
+  const telemetry = service();
+  const total = async () => Number((await telemetry.renderMetrics()).match(/^palazzo_live_input_rejected_total (\d+)$/m)[1]);
+  const apply = (sequence, rejections) =>
+    telemetry.apply(snapshot({ liquidsoap_sequence: sequence, playing: false, live_rejections: rejections }), []);
+
+  apply(10, 2);
+  // The process exited: the next one's 3 are all new, though 3 is not lower than 2.
+  telemetry.setLiquidsoapRunning(false);
+  telemetry.setLiquidsoapRunning(true);
+  apply(11, 3);
+  assert.equal(await total(), 5);
+  apply(12, 3);
+  assert.equal(await total(), 5);
+});
+
 test('emits live.changed on each live transition and carries liveOnAir on every heartbeat', () => {
   const telemetry = service();
   telemetry.setLiquidsoapRunning(true);

@@ -59,6 +59,7 @@ live = mksafe(live_input)
 live_connected = ref(false)
 live_rejected_at = ref(0.)
 live_rejections = ref(0)
+live_collecting = ref(false)
 live_input.on_connect(synchronous=true, fun () -> begin
   live_connected := true
   live_rejected_at := 0.
@@ -69,8 +70,15 @@ live_input.on_error(synchronous=false, fun (failure) -> begin
   if not live_connected() and (message == "Avutil.Error(Invalid argument)" or string.contains(substring="cannot produce content of type", message)) then
     live_rejected_at := time()
     live_rejections := live_rejections() + 1
-    log.important("live input rejected: no audio within the probe; closing the connection")
-    thread.run(delay=0.5, fun () -> runtime.gc.full_major())
+    log.important("live input rejected: no usable audio within the probe; closing the connection")
+    # One collection closes every connection refused before it runs, so only one is ever waiting.
+    if not live_collecting() then
+      live_collecting := true
+      thread.run(delay=0.5, fun () -> begin
+        live_collecting := false
+        runtime.gc.full_major()
+      end)
+    end
   end
 end)
 def live_rejected()

@@ -768,6 +768,42 @@ test("a spot with a sender content key is measured under that key and cued out o
   assert.ok(service.itemCueOuts.has("key:sha256:spot"));
 });
 
+// gaulatti/palazzo#64: a keyed spot whose relayed content changes is dropped and counted, as a keyed instant is.
+test("a keyed spot whose relayed content changes is dropped and counted as digest_mismatch", async () => {
+  const { service, telemetry, onAir, announce } = await harness();
+  let fingerprint = 'etag:"v1"';
+  const pending = new Map();
+  service.relayed = async (url, path, ttlMs, onUpstream) => {
+    if (onUpstream) pending.set(url, [...(pending.get(url) ?? []), onUpstream]);
+    return url;
+  };
+  const read = (url) => {
+    for (const observer of pending.get(url) ?? []) observer(fingerprint);
+    pending.delete(url);
+  };
+  service.trailingSilenceProbe = async (target) => {
+    read(target);
+    return { durationSeconds: 3, trailingSilenceSeconds: 0.6 };
+  };
+  const key = "key:sha256:spot-change";
+  onAir();
+  await announce({}, "next-b", { bumper: { ...SPOT, contentKey: "sha256:spot-change" } });
+  await settle();
+  read(SPOT.url);
+  await settle();
+  assert.ok(service.itemCueOuts.has(key), "the spot is measured under its key");
+
+  fingerprint = 'etag:"v2"';
+  await announce({}, "next-c", { bumper: { ...SPOT, contentKey: "sha256:spot-change" } });
+  read(SPOT.url);
+  await settle();
+  assert.equal(service.itemCueOuts.has(key), false, "the changed key is dropped");
+  assert.match(
+    await telemetry.renderMetrics(),
+    /palazzo_item_trim_total\{kind="spot",result="digest_mismatch"\} 1/,
+  );
+});
+
 test("a malformed spot content key is a 400 and nothing is sent", async () => {
   for (const contentKey of ["", "a\nb", "x".repeat(201)]) {
     const { commands, onAir, announce } = await harness();

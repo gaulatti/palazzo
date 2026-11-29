@@ -181,7 +181,12 @@ test("closes and names a live publisher with no audio within the probe", () => {
   };
   const script = buildLiquidsoapScript({ ...options, rtmpUrl: "rtmp://example.test/live" });
   assert.match(script, /if not live_connected\(\) and \(message == "Avutil\.Error\(Invalid argument\)" or string\.contains\(substring="cannot produce content of type", message\)\) then/);
-  assert.match(script, /thread\.run\(delay=0\.5, fun \(\) -> runtime\.gc\.full_major\(\)\)/);
+  // Coalesced: no second collection is scheduled while one is waiting.
+  assert.match(
+    script,
+    /if not live_collecting\(\) then\n\s*live_collecting := true\n\s*thread\.run\(delay=0\.5, fun \(\) -> begin\n\s*live_collecting := false\n\s*runtime\.gc\.full_major\(\)/,
+  );
+  assert.equal(script.match(/gc\.full_major/g).length, 1);
   assert.match(script, /time\(\) - live_rejected_at\(\) < 30\. then "no-audio" else ""/);
   assert.match(script, /live_rejected=live_rejected\(\),\n\s*live_rejections=live_rejections\(\),/);
 

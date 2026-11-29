@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gaulatti/palazzo#73: a real publisher into a real station. The live input is on air quickly and heard, a second
-# publisher is refused, and a disconnect takes it off air. A publisher with no audio within the probe is closed and
+# publisher is refused, and a disconnect takes it off air. A publisher with no usable audio within the probe is closed and
 # named. Disposable; no production credentials.
 set -euo pipefail
 station_image="${1:-palazzo:ci}"
