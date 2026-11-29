@@ -38,11 +38,18 @@ export const FILLER_HOLDOFF_SECONDS = 15;
  */
 export const BUMPER_LEAD_SECONDS = "0.12";
 
+/**
+ * How much of the live input FFmpeg reads to identify it before it is ready (gaulatti/palazzo#73). Its default
+ * waits 5 s on a live FLV stream; the format is AAC, and half a second identifies it.
+ */
+export const LIVE_PROBE_MICROSECONDS = 500_000;
+
 export function buildLiquidsoapScript(
   options: LiquidsoapScriptOptions,
 ): string {
   const rtmpInput = options.rtmpUrl
-    ? `live_input = input.rtmp("${liqString(options.rtmpUrl)}")
+    ? // input.rtmp is this input.ffmpeg without the probe bound; its buffer and clock are unchanged.
+      `live_input = input.ffmpeg(format="live_flv", self_sync=true, int_args=[("listen", 1), ("analyzeduration", ${LIVE_PROBE_MICROSECONDS})], "${liqString(options.rtmpUrl)}")
 live = mksafe(live_input)`
     : "";
   const rtmpSource = options.rtmpUrl ? ", live" : "";

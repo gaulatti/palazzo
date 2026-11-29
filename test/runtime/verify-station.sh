@@ -256,3 +256,5 @@ curl --fail --silent \
   "$station_api"/v1/programs/program-ci/automation/stop \
   | jq --exit-status '.actualState == "stopped" and .dependencies.icecast == true and .filler.activeVersion == null'
 docker exec "$station_container" liquidsoap --version | grep 'Liquidsoap 2.4.5'
+# gaulatti/palazzo#73: the live input, in its own station with an RTMP_URL.
+bash "$(dirname "${BASH_SOURCE[0]}")/verify-live.sh" "$station_image"
