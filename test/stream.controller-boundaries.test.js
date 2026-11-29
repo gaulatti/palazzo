@@ -98,3 +98,18 @@ test('a song stop with a playbackId is scoped to that playback; without one it i
   }
   assert.deepEqual(calls, [undefined, undefined, 'current', 'stale']);
 });
+
+// gaulatti/palazzo#64: the instant route refuses an invalid content key and passes a valid one through.
+test('an instant names a valid content key and refuses an invalid one', async () => {
+  const calls = [];
+  const service = { playInstant: async (data) => { calls.push(data); return { ok: true }; } };
+  const lifecycle = { assertProgram: () => undefined, requireReady: () => undefined };
+  const controller = new StreamController(service, lifecycle, { getPublicState: () => ({}), prepare: () => ({}) });
+  const payload = { url: 'https://example.test/i.mp3', programId: 'program', playbackId: 'p1' };
+  await controller.playProgramInstant('program', { ...payload, contentKey: 'sha256:abc' });
+  assert.equal(calls.at(-1).contentKey, 'sha256:abc');
+  for (const contentKey of ['', 'x'.repeat(201), 'line\nbreak', 42]) {
+    await assert.rejects(controller.playProgramInstant('program', { ...payload, contentKey }), (error) => error.getStatus() === 400);
+  }
+  assert.equal(calls.length, 1);
+});

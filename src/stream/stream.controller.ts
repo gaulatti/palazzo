@@ -22,6 +22,7 @@ import {
   type ProgramSongPayload,
   type ProgramInstantPayload,
   type ProgramPreflightRequest,
+  contentKeyIsValid,
 } from "./stream.service";
 import { BroadcastLifecycleService } from "./broadcast-lifecycle.service";
 import { ProgramMonitorService } from "./program-monitor.service";
@@ -192,6 +193,9 @@ export class StreamController {
     }
     if (!data.playbackId?.trim() || data.playbackId.length > 200) {
       throw new BadRequestException("playbackId is invalid");
+    }
+    if (data.contentKey !== undefined && !contentKeyIsValid(data.contentKey)) {
+      throw new BadRequestException("contentKey is invalid");
     }
     return this.streamService.playInstant({
       ...data,

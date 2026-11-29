@@ -677,6 +677,52 @@ test('measures a replaced instant again on the play after its content changes, a
   assert.match(commands.at(-1), /liq_cue_out="2.004"/);
 });
 
+// gaulatti/palazzo#64 (digest_mismatch): a keyed measurement whose relayed content changes is dropped and counted; an unchanged one stands.
+test('a keyed measurement whose relayed content changes is dropped and counted as digest_mismatch', async () => {
+  const { service, commands, telemetry } = streamService();
+  let fingerprint = 'etag:"v1"';
+  const pending = new Map();
+  service.relay = {
+    issue: async (url, path, ttlMs, onUpstream) => {
+      if (onUpstream) pending.set(url, [...(pending.get(url) ?? []), onUpstream]);
+      return url;
+    },
+    renderMetrics: () => '',
+  };
+  const read = (url) => {
+    for (const observer of pending.get(url) ?? []) observer(fingerprint);
+    pending.delete(url);
+  };
+  let probes = 0;
+  service.trailingSilenceProbe = async (target) => {
+    read(target);
+    probes += 1;
+    return { durationSeconds: 2.6, trailingSilenceSeconds: 0.596 };
+  };
+  const base = 'https://example.test/keyed-change.mp3';
+  const key = 'sha256:keyed-change';
+  await service.playInstant({ url: `${base}?sig=a`, contentKey: key });
+  await service.itemCueMeasuring.get(`key:${key}`);
+  read(`${base}?sig=a`);
+  assert.equal(probes, 1);
+
+  await service.playInstant({ url: `${base}?sig=b`, contentKey: key });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+  read(`${base}?sig=b`);
+  assert.match(await telemetry.renderMetrics(), /palazzo_item_trim_total\{kind="instant",result="digest_mismatch"\} 0/);
+
+  fingerprint = 'etag:"v2"';
+  await service.playInstant({ url: `${base}?sig=c`, contentKey: key });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/, 'the play that finds the change keeps the cue it was given');
+  read(`${base}?sig=c`);
+  assert.match(await telemetry.renderMetrics(), /palazzo_item_trim_total\{kind="instant",result="digest_mismatch"\} 1/);
+
+  await service.playInstant({ url: `${base}?sig=d`, contentKey: key });
+  assert.match(commands.at(-1), /liq_cue_out=""/, 'the dropped key plays whole until it is measured again');
+  await service.itemCueMeasuring.get(`key:${key}`);
+  assert.equal(probes, 2);
+});
+
 // gaulatti/palazzo#69 and #84: a scoped stop stops its playback when it is the pending song command, or the song on air
 // with no command pending; anything else changes nothing. What reaches telnet is asserted in each case.
 const LONG_AGO = '2000-01-01T00:00:00.000Z';
@@ -778,4 +824,31 @@ test('f. the unscoped stop is unchanged: it stops the song on air whatever is pe
   commands.length = 0;
   assert.equal(await service.stopSong(), true);
   assert.ok(commands.includes('songs.flush_and_skip'));
+});
+
+// gaulatti/palazzo#64 (sender contract): a content key keys the cue measurement. An unchanged key is never measured
+// again; a replaced file arrives with a new key and is measured on its next play. No key: the address key as before.
+test('a sender content key measures an instant once per key, and a replaced file under a new key again', async () => {
+  const { service, commands } = streamService();
+  let probes = 0;
+  service.trailingSilenceProbe = async () => {
+    probes += 1;
+    return { durationSeconds: 2.6, trailingSilenceSeconds: 0.596 };
+  };
+  const base = 'https://example.test/keyed.mp3';
+  await service.playInstant({ url: `${base}?sig=a`, contentKey: 'sha256:first' });
+  assert.match(commands.at(-1), /liq_cue_out=""/);
+  await service.itemCueMeasuring.get('key:sha256:first');
+  assert.equal(probes, 1);
+
+  await service.playInstant({ url: `${base}?sig=b`, contentKey: 'sha256:first' });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
+  assert.equal(probes, 1, 'an unchanged key is never measured again');
+
+  await service.playInstant({ url: `${base}?sig=c`, contentKey: 'asset:9:2026-11-29T00:00:00.000Z' });
+  assert.match(commands.at(-1), /liq_cue_out=""/, 'a new key is measured on its first play');
+  await service.itemCueMeasuring.get('key:asset:9:2026-11-29T00:00:00.000Z');
+  assert.equal(probes, 2);
+  await service.playInstant({ url: `${base}?sig=d`, contentKey: 'asset:9:2026-11-29T00:00:00.000Z' });
+  assert.match(commands.at(-1), /liq_cue_out="2.004"/);
 });

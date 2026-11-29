@@ -47,6 +47,8 @@ export interface InstantPayload {
   url: string;
   volume?: number;
   playbackRequestId?: string;
+  /** The sender's content key for the file (gaulatti/palazzo#64): keys the cue measurement. */
+  contentKey?: string;
 }
 
 export interface ProgramInstantPayload extends InstantPayload {
@@ -61,10 +63,24 @@ export interface ProgramInstantPayload extends InstantPayload {
  */
 export const CUE_EDGE_BOUND_SECONDS = 10;
 
+/**
+ * A sender's content key (gaulatti/palazzo#64): 1 to 200 characters with no line break. Anything else is refused.
+ */
+export function contentKeyIsValid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= 200 &&
+    !/[\r\n]/.test(value)
+  );
+}
+
 export interface ProgramAsset {
   programId: string;
   playbackId: string;
   url: string;
+  /** The sender's content key (gaulatti/palazzo#64): keys the cue measurement of a spot. */
+  contentKey?: string;
 }
 
 export type ProgramAssetKind = "song" | "intro" | "instant";
@@ -312,7 +328,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   // `content` is the fingerprint of the file measured (gaulatti/palazzo#64); null when its answer had none.
   private readonly itemCueOuts = new Map<
     string,
-    { cue: number | null; at: number; content: string | null }
+    { cue: number | null; at: number; content: string | null; keyed: boolean }
   >();
   private readonly itemCueMeasuring = new Map<string, Promise<void>>();
   /** The playback id of the latest accepted song command (gaulatti/palazzo#84): the one a scoped stop may name. */
@@ -930,13 +946,13 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         data.url,
         "instant",
         this.songRequestTimeoutMs,
-        this.contentObserver(data.url),
+        this.contentWatch("instant", data.url, data.contentKey),
       );
       const uri = this.annotatedUri(target, {
         palazzo_request_id: playbackRequestId,
         palazzo_url: data.url,
         palazzo_kind: "instant",
-        ...this.itemCue("instant", data.url),
+        ...this.itemCue("instant", data.url, data.contentKey),
         ...(data.volume === undefined
           ? {}
           : { liq_amplify: String(this.normalizeGain(data.volume, "volume")) }),
@@ -1436,7 +1452,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         // A spot measured before (kept ITEM_CUE_TTL_MS) is cued out now. One not measured yet is prepared
         // whole at once, so it is never held or dropped, and measured now, minutes before the song ends:
         // once measured it is prepared again with its cue-out and that one goes on air (recueBumper).
-        const known = this.knownItemCue(bumper.url);
+        const known = this.knownItemCue(bumper.url, bumper.contentKey);
         let annotated = false;
         try {
           const bumperUri = this.annotatedUri(
@@ -1444,7 +1460,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
               bumper.url,
               "instant",
               limit * 1000,
-              this.contentObserver(bumper.url),
+              this.contentWatch("spot", bumper.url, bumper.contentKey),
             ),
             this.bumperMetadata(
               bumper,
@@ -1471,7 +1487,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
           this.recueBumper(bumper, limit);
         } else if (annotated) {
           this.telemetry.observeItemTrim("spot", "unmeasured");
-          void this.measureItemCue("spot", bumper.url);
+          void this.measureItemCue("spot", bumper.url, bumper.contentKey);
         }
       }
       this.nextCommands.set(digest, {
@@ -1634,8 +1650,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private itemCue(
     kind: "spot" | "instant",
     sourceUrl: string,
+    contentKey?: string,
   ): Record<string, string> {
-    const known = this.knownItemCue(sourceUrl);
+    const known = this.knownItemCue(sourceUrl, contentKey);
     if (known) {
       this.telemetry.observeItemTrim(
         kind,
@@ -1644,7 +1661,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       return cueAnnotations(known.cue);
     }
     this.telemetry.observeItemTrim(kind, "unmeasured");
-    void this.measureItemCue(kind, sourceUrl);
+    void this.measureItemCue(kind, sourceUrl, contentKey);
     return { ...NO_FILE_CUE };
   }
 
@@ -1653,10 +1670,14 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
    * content fingerprint stands while the plays report the same content (gaulatti/palazzo#64); one without a
    * fingerprint keeps the address key and its lifetime.
    */
-  private knownItemCue(sourceUrl: string): { cue: number | null } | undefined {
-    const known = this.itemCueOuts.get(this.itemCueKey(sourceUrl));
+  private knownItemCue(
+    sourceUrl: string,
+    contentKey?: string,
+  ): { cue: number | null } | undefined {
+    const known = this.itemCueOuts.get(this.cueKey(sourceUrl, contentKey));
     if (!known) return undefined;
-    if (known.content !== null) return known;
+    // A content key names the bytes: its measurement stands for as long as the key does (gaulatti/palazzo#64).
+    if (known.keyed || known.content !== null) return known;
     return Date.now() - known.at < ITEM_CUE_TTL_MS ? known : undefined;
   }
 
@@ -1675,6 +1696,36 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       if (!known || known.content === fingerprint) return;
       this.itemCueOuts.delete(key);
       this.logger.log({ event: "item.trim.content_changed" });
+    };
+  }
+
+  /**
+   * The fingerprint watch for one relayed play (gaulatti/palazzo#64). A keyed play observes the same content
+   * check as an address play, so a key whose bytes changed is counted as digest_mismatch and dropped; keyed
+   * entries never expire on their own.
+   */
+  private contentWatch(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey?: string,
+  ): (fingerprint: string | null) => void {
+    return contentKey !== undefined
+      ? this.keyedContentObserver(kind, sourceUrl, contentKey)
+      : this.contentObserver(sourceUrl);
+  }
+
+  private keyedContentObserver(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey: string,
+  ): (fingerprint: string | null) => void {
+    return (fingerprint) => {
+      const key = this.cueKey(sourceUrl, contentKey);
+      const known = this.itemCueOuts.get(key);
+      if (!known || known.content === null || known.content === fingerprint) return;
+      this.itemCueOuts.delete(key);
+      this.telemetry.observeItemTrim(kind, "digest_mismatch");
+      this.logger.log({ event: "item.trim.digest_mismatch", kind });
     };
   }
 
@@ -1711,10 +1762,16 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       );
       timer.unref();
     });
-    const measured = this.measureItemCue("spot", bumper.url).then(() => true);
+    const measured = this.measureItemCue(
+      "spot",
+      bumper.url,
+      bumper.contentKey,
+    ).then(() => true);
     void Promise.race([measured, timedOut]).then(async (done) => {
       clearTimeout(timer);
-      const known = done ? this.knownItemCue(bumper.url) : undefined;
+      const known = done
+        ? this.knownItemCue(bumper.url, bumper.contentKey)
+        : undefined;
       if (!known) {
         this.telemetry.observeItemTrim("spot", "unmeasured");
         return;
@@ -1733,7 +1790,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
               bumper.url,
               "instant",
               left * 1000,
-              this.contentObserver(bumper.url),
+              this.contentWatch("spot", bumper.url, bumper.contentKey),
             ),
             this.bumperMetadata(bumper, cueAnnotations(cue)),
           );
@@ -1747,6 +1804,13 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   // The item's address without its query: a signed address changes on every request, the object does not.
+  /** The cue cache key: the sender's content key when it has one, else the address without its query (gaulatti/palazzo#64). */
+  private cueKey(sourceUrl: string, contentKey?: string): string {
+    return contentKey !== undefined
+      ? `key:${contentKey}`
+      : this.itemCueKey(sourceUrl);
+  }
+
   private itemCueKey(sourceUrl: string): string {
     const url = sourceUrl.trim();
     try {
@@ -1761,8 +1825,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private measureItemCue(
     kind: "spot" | "instant",
     sourceUrl: string,
+    contentKey?: string,
   ): Promise<void> {
-    const key = this.itemCueKey(sourceUrl);
+    const key = this.cueKey(sourceUrl, contentKey);
     const running = this.itemCueMeasuring.get(key);
     if (running) return running;
     const task = (async () => {
@@ -1786,7 +1851,12 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
             this.itemCueOuts.keys().next().value as string,
           );
         }
-        this.itemCueOuts.set(key, { cue, at: Date.now(), content });
+        this.itemCueOuts.set(key, {
+          cue,
+          at: Date.now(),
+          content,
+          keyed: contentKey !== undefined,
+        });
       } catch (error) {
         this.telemetry.observeItemTrim(kind, "failed");
         this.logger.warn({
@@ -1847,6 +1917,12 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     }
     if (!["http:", "https:"].includes(parsed.protocol)) {
       throw new BadRequestException(`${field}.url protocol is not allowed`);
+    }
+    if (
+      value.contentKey !== undefined &&
+      !contentKeyIsValid(value.contentKey)
+    ) {
+      throw new BadRequestException(`${field}.contentKey is invalid`);
     }
     return { ...value, url: value.url.trim() };
   }

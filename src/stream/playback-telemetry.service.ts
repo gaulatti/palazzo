@@ -364,8 +364,8 @@ export class PlaybackTelemetryService {
   private announcedWithBumper = false;
   /** Spots and instants cued out at their last audio, by kind and result (gaulatti/palazzo#55). */
   private readonly itemTrims: Record<ItemTrimKind, Record<ItemTrimResult, number>> = {
-    spot: { trimmed: 0, whole: 0, unmeasured: 0, failed: 0 },
-    instant: { trimmed: 0, whole: 0, unmeasured: 0, failed: 0 },
+    spot: { trimmed: 0, whole: 0, unmeasured: 0, failed: 0, digest_mismatch: 0 },
+    instant: { trimmed: 0, whole: 0, unmeasured: 0, failed: 0, digest_mismatch: 0 },
   };
   /** How each song command's preparation ended (gaulatti/palazzo#66). */
   private readonly commandPrepares: Record<CommandPrepareResult, number> = {
@@ -1461,7 +1461,7 @@ export class PlaybackTelemetryService {
       ),
     );
     lines.push(
-      '# HELP palazzo_item_trim_total Spots and instants measured for trailing digital silence before they play, by kind and result: trimmed (cued out at the last audio, at most 1 s), whole (no silence over 50 ms) or failed (not measured in time; the item plays whole).',
+      '# HELP palazzo_item_trim_total Spots and instants measured for trailing digital silence before they play, by kind and result: trimmed (cued out at the last audio, at most 1 s), whole (no silence over 50 ms) or failed (not measured in time; the item plays whole), digest_mismatch (a keyed measurement whose content changed; the entry is dropped).',
       '# TYPE palazzo_item_trim_total counter',
     );
     for (const [kind, results] of Object.entries(this.itemTrims)) {
@@ -1561,7 +1561,7 @@ export type NextRequestResult =
   | 'no_current_song';
 type NextWithdrawnReason = 'replaced' | 'withdrawn' | 'flushed' | 'not_ready';
 export type ItemTrimKind = 'spot' | 'instant';
-export type ItemTrimResult = 'trimmed' | 'whole' | 'unmeasured' | 'failed';
+export type ItemTrimResult = 'trimmed' | 'whole' | 'unmeasured' | 'failed' | 'digest_mismatch';
 /** What became of a spot announced with the next song (gaulatti/palazzo#50). */
 export type BumperResult =
   | 'played'
