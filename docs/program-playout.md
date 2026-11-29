@@ -66,6 +66,15 @@ The dedicated intro source applies the asset's authored `gain`, per-item
 fades, and `duckGain` to the song mix. Manual instants remain on the separate
 `instants` bus and are never ducked by this operation.
 
+## Start-up
+
+At boot the station's script is written and checked (`liquidsoap --check`) while
+the filler is verified and bound, and the engine is spawned when both are done
+(gaulatti/palazzo#74). On the station (2 cores, five deploys on 2026-11-29) the
+binding took 2.1 to 3.2 s and the check 3.4 to 3.7 s, one after the other; both
+are off air. Each phase logs `startup.phase` (`script_checked`, `filler_ready`,
+`engine_spawned`) with `msSinceProcessStart`.
+
 ## Song request time limit
 
 Liquidsoap downloads the whole song file before it plays it, and gives each
