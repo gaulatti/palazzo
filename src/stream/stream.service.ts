@@ -1803,7 +1803,6 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  // The item's address without its query: a signed address changes on every request, the object does not.
   /** The cue cache key: the sender's content key when it has one, else the address without its query (gaulatti/palazzo#64). */
   private cueKey(sourceUrl: string, contentKey?: string): string {
     return contentKey !== undefined
@@ -1811,6 +1810,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       : this.itemCueKey(sourceUrl);
   }
 
+  // The item's address without its query: a signed address changes on every request, the object does not.
   private itemCueKey(sourceUrl: string): string {
     const url = sourceUrl.trim();
     try {
