@@ -173,7 +173,7 @@ export interface PlaybackState {
   // gaulatti/palazzo#48: whether the live RTMP input is on the air. Always
   // false when the station has no RTMP_URL. Status stays 'idle' during a live
   // show, so a reader that acts on 'idle' checks this first.
-  // `rejected` is present while a publisher was lately refused: it sent no audio
+  // `rejected` is present while a publisher was lately refused: it sent no usable audio
   // within the input's probe (gaulatti/palazzo#73).
   live: { onAir: boolean; rejected?: 'no-audio' };
   // What this Palazzo supports beyond the base contract. `next.bumper` (gaulatti/palazzo#50): PUT
@@ -568,7 +568,7 @@ export class PlaybackTelemetryService {
     this.liveOnAir = snapshot.live_on_air === true;
     this.liveRejected = snapshot.live_rejected === 'no-audio' ? 'no-audio' : null;
     const rejections = snapshot.live_rejections ?? 0;
-    // A lower count means Liquidsoap restarted: all of it is new.
+    // A restarted Liquidsoap counts from 0 again (see setLiquidsoapRunning); a lower count says the same.
     this.liveRejections +=
       rejections >= this.liveRejectionsSeen ? rejections - this.liveRejectionsSeen : rejections;
     this.liveRejectionsSeen = rejections;
@@ -609,6 +609,8 @@ export class PlaybackTelemetryService {
 
   setLiquidsoapRunning(running: boolean): void {
     this.running = running;
+    // The next engine counts refused publishers from 0, whatever the last one reached.
+    if (!running) this.liveRejectionsSeen = 0;
   }
 
   markDisconnected(): void {
@@ -1475,7 +1477,7 @@ export class PlaybackTelemetryService {
       '# HELP palazzo_silent_song_starts_total Songs ended because their deck was still silent (under -60 dBFS relative to the song volume) 1 s after they started.',
       '# TYPE palazzo_silent_song_starts_total counter',
       `palazzo_silent_song_starts_total ${this.silentSongStarts}`,
-      '# HELP palazzo_live_input_rejected_total Live input publishers refused because no audio arrived within the probe.',
+      '# HELP palazzo_live_input_rejected_total Live input publishers refused because no usable audio arrived within the probe.',
       '# TYPE palazzo_live_input_rejected_total counter',
       `palazzo_live_input_rejected_total ${this.liveRejections}`,
       '# HELP palazzo_song_command_prepare_total How a song command\'s preparation ended (gaulatti/palazzo#66): ready (resolved before the cut), fallback (not ready within the limit, cut anyway) or failed (not resolvable, cut anyway).',
