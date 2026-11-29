@@ -176,6 +176,9 @@ A deploy is off air from the old container's stop until the new engine connects
 
 - The Cumulus deploy creates the replacement container before it stops the old
   one, so only its start is off air.
+- A playback command that arrives while the engine is still starting is held,
+  not refused. It runs once if the engine answers within 5 s of the command's
+  arrival; otherwise it is refused with 503 and never run.
 - Boot validates (hashes) only the filler version it binds. The others are
   verified 15 s after the engine starts; until then
   `palazzo_filler_prepared_versions` counts every version with a ready

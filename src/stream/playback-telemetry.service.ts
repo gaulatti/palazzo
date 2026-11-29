@@ -636,7 +636,7 @@ export class PlaybackTelemetryService {
   }
 
   observeDependency(
-    operation: 'process_exit' | 'telemetry_poll',
+    operation: 'process_exit' | 'startup_hold' | 'telemetry_poll',
     result: 'failure' | 'parse_failure' | 'success',
   ): void {
     const key = `${operation}\t${result}`;

@@ -303,6 +303,11 @@ not know is ignored; it never ends the song on air.
 Alert on a disconnected bridge or growing sample age. Do not alert on a
 last-known active track alone while the bridge is stale.
 
+`operation="startup_hold"` counts playback commands that arrived while the
+engine was still starting: `success` ran once it answered, `failure` was
+refused with 503 and never run (it did not answer within 5 s of the command's
+arrival, or it exited).
+
 The dependency labels are closed enums. They distinguish successful telemetry
 polls, transport failures, parse failures, unexpected process exits, Telnet
 connection retries, and child-process restart attempts without carrying error

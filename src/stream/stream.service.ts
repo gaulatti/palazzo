@@ -6,6 +6,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
   UnprocessableEntityException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash, randomUUID } from "node:crypto";
@@ -34,6 +35,11 @@ import {
 const LIQUIDSOAP_STOP_WAIT_MS = 3_000;
 /** How long after the engine starts the unbound filler versions are verified. */
 export const FILLER_VERIFY_DELAY_MS = 15_000;
+/**
+ * The longest a playback command is held for an engine that is still starting. Past it the command is refused and
+ * never run. Kept well under the sender's 10 s command timeout (gaulatti/palazzo#74).
+ */
+export const ENGINE_START_HOLD_MS = 5_000;
 
 const execFileAsync = promisify(execFile);
 
@@ -248,6 +254,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private process: ChildProcess | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private fillerVerifyTimer: NodeJS.Timeout | null = null;
+  /** Set from the engine's spawn until it first answers; resolves true if it answered. */
+  private engineStarting: Promise<boolean> | null = null;
+  private settleEngineStart: ((answered: boolean) => void) | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
   private stabilityTimer: NodeJS.Timeout | null = null;
   private restartAttempt = 0;
@@ -511,6 +520,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     this.shuttingDown = true;
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.fillerVerifyTimer) clearTimeout(this.fillerVerifyTimer);
+    this.endEngineStart(false);
     if (this.restartTimer) clearTimeout(this.restartTimer);
     if (this.stabilityTimer) clearTimeout(this.stabilityTimer);
     this.telnet.close();
@@ -1137,6 +1147,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     });
     this.process = child;
     this.telemetry.setLiquidsoapRunning(true);
+    this.endEngineStart(false);
+    this.engineStarting = new Promise((resolve) => {
+      this.settleEngineStart = resolve;
+    });
     child.stdout?.on("data", (data: Buffer) =>
       this.logger.debug(data.toString().trim()),
     );
@@ -1147,7 +1161,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`Liquidsoap process error: ${error.message}`),
     );
     child.once("close", (code) => {
-      if (this.process === child) this.process = null;
+      if (this.process === child) {
+        this.process = null;
+        this.endEngineStart(false);
+      }
       this.telemetry.setLiquidsoapRunning(false);
       this.telemetry.markDisconnected();
       this.telemetry.observeDependency(
@@ -1184,6 +1201,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         this.telnet.send("palazzo.snapshot"),
         this.telnet.send("palazzo.events"),
       ]);
+      this.endEngineStart(true);
       const snapshot = JSON.parse(snapshotResponse) as LiquidsoapSnapshot;
       const events = JSON.parse(eventsResponse) as LiquidsoapLifecycleEvent[];
       this.telemetry.apply(snapshot, events);
@@ -1997,7 +2015,37 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     await rename(temporary, this.playoutJournalPath);
   }
 
-  private serializeOperation<T>(operation: () => Promise<T>): Promise<T> {
+  private endEngineStart(answered: boolean): void {
+    this.settleEngineStart?.(answered);
+    this.settleEngineStart = null;
+    this.engineStarting = null;
+  }
+
+  /**
+   * A command that arrives while the engine is still starting waits for it instead of failing on a closed command
+   * port, which cost a restart the sender's retry delay (gaulatti/palazzo#74). The bound runs from the command's
+   * arrival, queueing included: it runs once within it, or it is refused and dropped, so it can never play late.
+   */
+  private heldForEngine<T>(starting: Promise<boolean>, operation: () => Promise<T>): () => Promise<T> {
+    const arrived = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ENGINE_START_HOLD_MS);
+      timer.unref();
+    });
+    const answered = Promise.race([starting, expired]).finally(() => clearTimeout(timer));
+    return async () => {
+      if (!(await answered) || Date.now() - arrived >= ENGINE_START_HOLD_MS) {
+        this.telemetry.observeDependency("startup_hold", "failure");
+        throw new ServiceUnavailableException("the playout engine is still starting");
+      }
+      this.telemetry.observeDependency("startup_hold", "success");
+      return operation();
+    };
+  }
+
+  private serializeOperation<T>(command: () => Promise<T>): Promise<T> {
+    const operation = this.engineStarting ? this.heldForEngine(this.engineStarting, command) : command;
     const result = this.operationTail.then(operation, operation);
     this.operationTail = result.then(
       () => undefined,
