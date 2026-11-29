@@ -66,7 +66,7 @@ test('the deploy log marks when the old instance stops and the new one is ready'
 test('every Cumulus production and candidate container runs with NODE_ENV=production', async () => {
   for (const file of ['deploy/cumulus.sh']) {
     const text = await readFile(join(process.cwd(), file), 'utf8');
-    const runs = text.split(/docker run -d --name /).slice(1);
+    const runs = text.split(/docker (?:run -d|create) --name /).slice(1);
     assert.ok(runs.length >= 2, `${file} starts a candidate and a production container`);
     for (const run of runs) {
       // One docker run command ends at its image argument.
@@ -97,8 +97,22 @@ test('the candidate and production share the Liquidsoap script cache', async () 
   const mount = '--volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap';
   for (const file of ['deploy/cumulus.sh', '.github/workflows/deploy.yml']) {
     const text = await readFile(join(process.cwd(), file), 'utf8');
-    const runs = text.split(/docker run -d --name /).slice(1);
+    const runs = text.split(/docker (?:run -d|create) --name /).slice(1);
     assert.equal(runs.length, 2, file);
     for (const run of runs) assert.ok(run.slice(0, run.search(/"\$(image|IMAGE)"/)).includes(mount), `${file}: ${run.split(/\s/)[0]}`);
   }
+});
+
+// gaulatti/palazzo#74: only the start of the replacement is off air.
+test('the replacement is created before the old container stops and starts after it', async () => {
+  const script = await readFile(join(process.cwd(), 'deploy', 'cumulus.sh'), 'utf8');
+  const order = [
+    'docker create --name palazzo-next',
+    'docker stop palazzo',
+    'docker rename palazzo palazzo-rollback',
+    'docker rename palazzo-next palazzo && docker start palazzo',
+    'deployed_ready=false',
+  ].map((step) => script.indexOf(step));
+  assert.ok(order.every((at) => at !== -1), String(order));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });

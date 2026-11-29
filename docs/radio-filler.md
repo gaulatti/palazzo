@@ -172,8 +172,10 @@ broadcast state; deleting it requires Alcantara to prepare versions again.
 ## Restart time
 
 A deploy is off air from the old container's stop until the new engine connects
-(gaulatti/palazzo#74). Two things keep that short:
+(gaulatti/palazzo#74). Three things keep that short:
 
+- The Cumulus deploy creates the replacement container before it stops the old
+  one, so only its start is off air.
 - Boot validates (hashes) each prepared filler version once.
 - Both deploy paths mount the `palazzo-liquidsoap-cache` volume at
   `/root/.cache/liquidsoap` in the candidate and in production. The candidate

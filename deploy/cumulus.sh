@@ -72,16 +72,15 @@ fi
 cleanup_candidate
 trap - EXIT
 
-rollback_available=false
-if docker inspect palazzo >/dev/null 2>&1; then
-  # Off-air starts here; the ready line below ends it.
-  echo "PALAZZO_STOP $(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
-  docker stop palazzo
-  docker rename palazzo palazzo-rollback
-  rollback_available=true
-fi
-
-if ! docker run -d --name palazzo \
+# The replacement is created while the old container is still on air; only the
+# start is left for the off-air window (gaulatti/palazzo#74). A created
+# container holds no ports, and a leftover one has never run.
+cleanup_next() {
+  docker rm -f palazzo-next >/dev/null 2>&1 || true
+}
+cleanup_next
+trap cleanup_next EXIT
+docker create --name palazzo-next \
   --network broadcast-control \
   --volume palazzo-fillers:/var/lib/palazzo/fillers \
   --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
@@ -98,7 +97,18 @@ if ! docker run -d --name palazzo \
   --log-driver=local \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  "$image"; then
+  "$image" >/dev/null
+
+rollback_available=false
+if docker inspect palazzo >/dev/null 2>&1; then
+  # Off-air starts here; the ready line below ends it.
+  echo "PALAZZO_STOP $(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
+  docker stop palazzo
+  docker rename palazzo palazzo-rollback
+  rollback_available=true
+fi
+
+if ! { docker rename palazzo-next palazzo && docker start palazzo >/dev/null; }; then
   docker rm -f palazzo >/dev/null 2>&1 || true
   if [ "$rollback_available" = true ]; then
     docker rename palazzo-rollback palazzo
@@ -106,6 +116,7 @@ if ! docker run -d --name palazzo \
   fi
   exit 1
 fi
+trap - EXIT
 unset icecast_source_password
 
 deployed_ready=false
