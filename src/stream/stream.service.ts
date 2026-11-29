@@ -10,8 +10,9 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { buildLiquidsoapScript } from "./liquidsoap-script";
@@ -256,6 +257,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private process: ChildProcess | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private fillerVerifyTimer: NodeJS.Timeout | null = null;
+  /** Where passed script checks are recorded: the engine's cache, which the deploy candidate shares. */
+  private checkedScriptDirectory = join(homedir(), ".cache", "liquidsoap");
   /** Set from the engine's spawn until it is ready (control and Icecast); resolves true if it became ready. */
   private engineStarting: Promise<boolean> | null = null;
   private settleEngineStart: ((ready: boolean) => void) | null = null;
@@ -464,11 +467,31 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     await writeFile(scriptPath, script, "utf8");
 
     // Validate the exact environment-specific script with the bundled engine
-    // before starting the long-lived process.
+    // before starting the long-lived process. A start that is off air does not
+    // repeat a check this same build already passed for this same script: the
+    // deploy candidate runs it just before (gaulatti/palazzo#74).
+    const record = this.checkRecordPath(script);
+    if (record && (await access(record).then(() => true, () => false))) {
+      this.logger.log("script already checked by this build");
+      return scriptPath;
+    }
     await execFileAsync("liquidsoap", ["--check", scriptPath], {
       timeout: 30_000,
     });
+    if (record) {
+      await mkdir(this.checkedScriptDirectory, { recursive: true })
+        .then(() => writeFile(record, "", "utf8"))
+        .catch(() => this.logger.warn("recording the passed script check failed"));
+    }
     return scriptPath;
+  }
+
+  /** Null for an unidentified build, which always checks. */
+  private checkRecordPath(script: string): string | null {
+    const build = this.config.get<string>("PALAZZO_BUILD_VERSION")?.trim();
+    if (!build || build === "development") return null;
+    const digest = createHash("sha256").update(`${build}\0${script}`).digest("hex");
+    return join(this.checkedScriptDirectory, `palazzo-checked-${digest}`);
   }
 
   /** One line per start-up phase, with the time since the process started (gaulatti/palazzo#74). */

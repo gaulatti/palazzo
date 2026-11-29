@@ -182,6 +182,10 @@ A deploy is off air from the old container's stop until the new engine connects
   at most once; otherwise it is refused with 503 and never run. A spot is still
   refused (409) until a song or a Start makes automation run. An engine not
   ready 15 s after its spawn stops holding commands.
+- The script check is skipped when the same build already passed it for the
+  same script, which the deploy candidate does just before. The record is a
+  file in the shared engine cache volume, named by the build and script
+  digests; an unidentified (`development`) build always checks.
 - Boot validates (hashes) only the filler version it binds. The others are
   verified 15 s after the engine starts; until then
   `palazzo_filler_prepared_versions` counts every version with a ready
