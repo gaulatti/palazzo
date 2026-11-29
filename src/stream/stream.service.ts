@@ -47,6 +47,8 @@ export interface InstantPayload {
   url: string;
   volume?: number;
   playbackRequestId?: string;
+  /** The sender's content key for the file (gaulatti/palazzo#64): keys the cue measurement. */
+  contentKey?: string;
 }
 
 export interface ProgramInstantPayload extends InstantPayload {
@@ -61,10 +63,24 @@ export interface ProgramInstantPayload extends InstantPayload {
  */
 export const CUE_EDGE_BOUND_SECONDS = 10;
 
+/**
+ * A sender's content key (gaulatti/palazzo#64): 1 to 200 characters with no line break. Anything else is refused.
+ */
+export function contentKeyIsValid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= 200 &&
+    !/[\r\n]/.test(value)
+  );
+}
+
 export interface ProgramAsset {
   programId: string;
   playbackId: string;
   url: string;
+  /** The sender's content key (gaulatti/palazzo#64): keys the cue measurement of a spot. */
+  contentKey?: string;
 }
 
 export type ProgramAssetKind = "song" | "intro" | "instant";
@@ -193,7 +209,6 @@ export interface PlaybackRequestAccepted {
   introPlaybackId?: string | null;
 }
 
-
 /** Playout commands kept for dedupe across restarts (#56). */
 export const PLAYOUT_JOURNAL_LIMIT = 256;
 // Liquidsoap applies the cue-in and cue-out values it finds in an item's metadata, and an audio file can
@@ -260,9 +275,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   >();
   private playoutJournalLoaded = false;
   private now = (): number => Date.now();
-  private assetProbe = async (
-    url: string,
-  ): Promise<MediaProbeResult> => {
+  private assetProbe = async (url: string): Promise<MediaProbeResult> => {
     const { stdout } = await execFileAsync(
       "ffprobe",
       [
@@ -313,7 +326,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   };
   /** The cue-out measured for a source URL (null: play whole), bounded and oldest first out. */
   // `content` is the fingerprint of the file measured (gaulatti/palazzo#64); null when its answer had none.
-  private readonly itemCueOuts = new Map<string, { cue: number | null; at: number; content: string | null }>();
+  private readonly itemCueOuts = new Map<
+    string,
+    { cue: number | null; at: number; content: string | null; keyed: boolean }
+  >();
   private readonly itemCueMeasuring = new Map<string, Promise<void>>();
   /** The playback id of the latest accepted song command (gaulatti/palazzo#84): the one a scoped stop may name. */
   private latestSongCommand: { id: string; acceptedAt: number } | null = null;
@@ -642,7 +658,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         await this.cancelEnding();
         throw error;
       }
-      this.latestSongCommand = { id: playbackRequestId, acceptedAt: Date.now() };
+      this.latestSongCommand = {
+        id: playbackRequestId,
+        acceptedAt: Date.now(),
+      };
       this.logger.log({
         event: "song.request.accepted",
         playbackRequestId,
@@ -763,14 +782,14 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       const songUri = this.annotatedUri(
         await this.relayed(song.url, "song", this.songRequestTimeoutMs),
         {
-        palazzo_request_id: song.playbackId,
-        palazzo_playback_id: song.playbackId,
-        palazzo_program_id: programId,
-        palazzo_url: song.url,
-        title: data.song.title ?? "",
-        artist: data.song.artist ?? "",
-        cover_url: data.song.coverUrl ?? "",
-        ...this.songAnalysisAnnotations(song.playbackId, data.song),
+          palazzo_request_id: song.playbackId,
+          palazzo_playback_id: song.playbackId,
+          palazzo_program_id: programId,
+          palazzo_url: song.url,
+          title: data.song.title ?? "",
+          artist: data.song.artist ?? "",
+          cover_url: data.song.coverUrl ?? "",
+          ...this.songAnalysisAnnotations(song.playbackId, data.song),
         },
       );
       const playableIntro = intro?.url ? intro : undefined;
@@ -884,12 +903,15 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The latest song command still starting, or null (gaulatti/palazzo#84). */
-  private pendingSongCommand(onAir: { playbackRequestId: string; startedAt: string } | null): string | null {
+  private pendingSongCommand(
+    onAir: { playbackRequestId: string; startedAt: string } | null,
+  ): string | null {
     const latest = this.latestSongCommand;
     if (!latest) return null;
     if (onAir && onAir.playbackRequestId === latest.id) return null;
     if (onAir && latest.acceptedAt <= Date.parse(onAir.startedAt)) return null;
-    const bound = COMMAND_PREPARE_LIMIT_SECONDS * 1_000 + this.songRequestTimeoutMs + 2_000;
+    const bound =
+      COMMAND_PREPARE_LIMIT_SECONDS * 1_000 + this.songRequestTimeoutMs + 2_000;
     if (Date.now() - latest.acceptedAt >= bound) return null;
     return latest.id;
   }
@@ -903,7 +925,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     return this.serializeOperation(async () => {
       // The id must be the latest accepted song command's and the song on air: a song command prepares the next one
       // while the current one plays, so the song on air alone would let a stop for it cancel that next one (gaulatti/palazzo#84).
-      if (playbackId !== undefined && !this.stopTargets(playbackId)) return false;
+      if (playbackId !== undefined && !this.stopTargets(playbackId))
+        return false;
       try {
         await this.markEnding("operator");
         await this.resetDecksIfUsed();
@@ -923,13 +946,13 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         data.url,
         "instant",
         this.songRequestTimeoutMs,
-        this.contentObserver(data.url),
+        this.contentWatch("instant", data.url, data.contentKey),
       );
       const uri = this.annotatedUri(target, {
         palazzo_request_id: playbackRequestId,
         palazzo_url: data.url,
         palazzo_kind: "instant",
-        ...this.itemCue("instant", data.url),
+        ...this.itemCue("instant", data.url, data.contentKey),
         ...(data.volume === undefined
           ? {}
           : { liq_amplify: String(this.normalizeGain(data.volume, "volume")) }),
@@ -1331,7 +1354,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
             { ...data.bumper, programId },
             "bumper",
           );
-          if (/\s/.test(bumper.playbackId) || bumper.playbackId === song.playbackId) {
+          if (
+            /\s/.test(bumper.playbackId) ||
+            bumper.playbackId === song.playbackId
+          ) {
             throw new Error("bumper");
           }
         }
@@ -1426,12 +1452,20 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         // A spot measured before (kept ITEM_CUE_TTL_MS) is cued out now. One not measured yet is prepared
         // whole at once, so it is never held or dropped, and measured now, minutes before the song ends:
         // once measured it is prepared again with its cue-out and that one goes on air (recueBumper).
-        const known = this.knownItemCue(bumper.url);
+        const known = this.knownItemCue(bumper.url, bumper.contentKey);
         let annotated = false;
         try {
           const bumperUri = this.annotatedUri(
-            await this.relayed(bumper.url, "instant", limit * 1000, this.contentObserver(bumper.url)),
-            this.bumperMetadata(bumper, known ? cueAnnotations(known.cue) : { ...NO_FILE_CUE }),
+            await this.relayed(
+              bumper.url,
+              "instant",
+              limit * 1000,
+              this.contentWatch("spot", bumper.url, bumper.contentKey),
+            ),
+            this.bumperMetadata(
+              bumper,
+              known ? cueAnnotations(known.cue) : { ...NO_FILE_CUE },
+            ),
           );
           annotated = true;
           withBumper =
@@ -1445,12 +1479,15 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         }
         if (!withBumper) this.telemetry.observeBumper("dropped_unresolved");
         if (known) {
-          this.telemetry.observeItemTrim("spot", known.cue === null ? "whole" : "trimmed");
+          this.telemetry.observeItemTrim(
+            "spot",
+            known.cue === null ? "whole" : "trimmed",
+          );
         } else if (withBumper) {
           this.recueBumper(bumper, limit);
         } else if (annotated) {
           this.telemetry.observeItemTrim("spot", "unmeasured");
-          void this.measureItemCue("spot", bumper.url);
+          void this.measureItemCue("spot", bumper.url, bumper.contentKey);
         }
       }
       this.nextCommands.set(digest, {
@@ -1610,14 +1647,21 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
    * no queued stream operation ever waits for the relay or for ffmpeg. A spot announced with the next song
    * is the exception that needs no next play: see recueBumper.
    */
-  private itemCue(kind: "spot" | "instant", sourceUrl: string): Record<string, string> {
-    const known = this.knownItemCue(sourceUrl);
+  private itemCue(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey?: string,
+  ): Record<string, string> {
+    const known = this.knownItemCue(sourceUrl, contentKey);
     if (known) {
-      this.telemetry.observeItemTrim(kind, known.cue === null ? "whole" : "trimmed");
+      this.telemetry.observeItemTrim(
+        kind,
+        known.cue === null ? "whole" : "trimmed",
+      );
       return cueAnnotations(known.cue);
     }
     this.telemetry.observeItemTrim(kind, "unmeasured");
-    void this.measureItemCue(kind, sourceUrl);
+    void this.measureItemCue(kind, sourceUrl, contentKey);
     return { ...NO_FILE_CUE };
   }
 
@@ -1626,10 +1670,14 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
    * content fingerprint stands while the plays report the same content (gaulatti/palazzo#64); one without a
    * fingerprint keeps the address key and its lifetime.
    */
-  private knownItemCue(sourceUrl: string): { cue: number | null } | undefined {
-    const known = this.itemCueOuts.get(this.itemCueKey(sourceUrl));
+  private knownItemCue(
+    sourceUrl: string,
+    contentKey?: string,
+  ): { cue: number | null } | undefined {
+    const known = this.itemCueOuts.get(this.cueKey(sourceUrl, contentKey));
     if (!known) return undefined;
-    if (known.content !== null) return known;
+    // A content key names the bytes: its measurement stands for as long as the key does (gaulatti/palazzo#64).
+    if (known.keyed || known.content !== null) return known;
     return Date.now() - known.at < ITEM_CUE_TTL_MS ? known : undefined;
   }
 
@@ -1638,7 +1686,9 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
    * so the next play measures the file again. It runs when the relay reads the file, after the play was annotated,
    * so the play that found the change still uses the measurement it was given.
    */
-  private contentObserver(sourceUrl: string): (fingerprint: string | null) => void {
+  private contentObserver(
+    sourceUrl: string,
+  ): (fingerprint: string | null) => void {
     // The key is computed only when the relay reads the file, so an invalid URL is refused by the relay first.
     return (fingerprint) => {
       const key = this.itemCueKey(sourceUrl);
@@ -1649,7 +1699,40 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private bumperMetadata(bumper: ProgramAsset, cue: Record<string, string>): Record<string, string> {
+  /**
+   * The fingerprint watch for one relayed play (gaulatti/palazzo#64). A keyed play observes the same content
+   * check as an address play, so a key whose bytes changed is counted as digest_mismatch and dropped; keyed
+   * entries never expire on their own.
+   */
+  private contentWatch(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey?: string,
+  ): (fingerprint: string | null) => void {
+    return contentKey !== undefined
+      ? this.keyedContentObserver(kind, sourceUrl, contentKey)
+      : this.contentObserver(sourceUrl);
+  }
+
+  private keyedContentObserver(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey: string,
+  ): (fingerprint: string | null) => void {
+    return (fingerprint) => {
+      const key = this.cueKey(sourceUrl, contentKey);
+      const known = this.itemCueOuts.get(key);
+      if (!known || known.content === null || known.content === fingerprint) return;
+      this.itemCueOuts.delete(key);
+      this.telemetry.observeItemTrim(kind, "digest_mismatch");
+      this.logger.log({ event: "item.trim.digest_mismatch", kind });
+    };
+  }
+
+  private bumperMetadata(
+    bumper: ProgramAsset,
+    cue: Record<string, string>,
+  ): Record<string, string> {
     return {
       palazzo_request_id: bumper.playbackId,
       palazzo_url: bumper.url,
@@ -1673,13 +1756,22 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     const startedAt = Date.now();
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), Math.min(ITEM_TRIM_MEASURE_TIMEOUT_MS, limitSeconds * 1000));
+      timer = setTimeout(
+        () => resolve(false),
+        Math.min(ITEM_TRIM_MEASURE_TIMEOUT_MS, limitSeconds * 1000),
+      );
       timer.unref();
     });
-    const measured = this.measureItemCue("spot", bumper.url).then(() => true);
+    const measured = this.measureItemCue(
+      "spot",
+      bumper.url,
+      bumper.contentKey,
+    ).then(() => true);
     void Promise.race([measured, timedOut]).then(async (done) => {
       clearTimeout(timer);
-      const known = done ? this.knownItemCue(bumper.url) : undefined;
+      const known = done
+        ? this.knownItemCue(bumper.url, bumper.contentKey)
+        : undefined;
       if (!known) {
         this.telemetry.observeItemTrim("spot", "unmeasured");
         return;
@@ -1694,7 +1786,12 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         left >= MIN_RECUE_SECONDS &&
         (await this.serializeOperation(async () => {
           const uri = this.annotatedUri(
-            await this.relayed(bumper.url, "instant", left * 1000, this.contentObserver(bumper.url)),
+            await this.relayed(
+              bumper.url,
+              "instant",
+              left * 1000,
+              this.contentWatch("spot", bumper.url, bumper.contentKey),
+            ),
             this.bumperMetadata(bumper, cueAnnotations(cue)),
           );
           const answer = await this.telnet.send(
@@ -1707,6 +1804,13 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   // The item's address without its query: a signed address changes on every request, the object does not.
+  /** The cue cache key: the sender's content key when it has one, else the address without its query (gaulatti/palazzo#64). */
+  private cueKey(sourceUrl: string, contentKey?: string): string {
+    return contentKey !== undefined
+      ? `key:${contentKey}`
+      : this.itemCueKey(sourceUrl);
+  }
+
   private itemCueKey(sourceUrl: string): string {
     const url = sourceUrl.trim();
     try {
@@ -1718,23 +1822,41 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Measures one item once at a time; resolves when done (and never rejects). */
-  private measureItemCue(kind: "spot" | "instant", sourceUrl: string): Promise<void> {
-    const key = this.itemCueKey(sourceUrl);
+  private measureItemCue(
+    kind: "spot" | "instant",
+    sourceUrl: string,
+    contentKey?: string,
+  ): Promise<void> {
+    const key = this.cueKey(sourceUrl, contentKey);
     const running = this.itemCueMeasuring.get(key);
     if (running) return running;
     const task = (async () => {
       try {
         let content: string | null = null;
-        const target = await this.relayed(sourceUrl.trim(), "instant", ITEM_TRIM_MEASURE_TIMEOUT_MS, (fingerprint) => {
-          content = fingerprint;
-        });
-        const cue = cueOutSeconds(await this.trailingSilenceProbe(target, ITEM_TRIM_MEASURE_TIMEOUT_MS));
+        const target = await this.relayed(
+          sourceUrl.trim(),
+          "instant",
+          ITEM_TRIM_MEASURE_TIMEOUT_MS,
+          (fingerprint) => {
+            content = fingerprint;
+          },
+        );
+        const cue = cueOutSeconds(
+          await this.trailingSilenceProbe(target, ITEM_TRIM_MEASURE_TIMEOUT_MS),
+        );
         this.itemCueOuts.delete(key);
         if (this.itemCueOuts.size >= ITEM_CUE_CACHE_ENTRIES) {
           // The map is full, so it has a first key: the oldest measurement goes.
-          this.itemCueOuts.delete(this.itemCueOuts.keys().next().value as string);
+          this.itemCueOuts.delete(
+            this.itemCueOuts.keys().next().value as string,
+          );
         }
-        this.itemCueOuts.set(key, { cue, at: Date.now(), content });
+        this.itemCueOuts.set(key, {
+          cue,
+          at: Date.now(),
+          content,
+          keyed: contentKey !== undefined,
+        });
       } catch (error) {
         this.telemetry.observeItemTrim(kind, "failed");
         this.logger.warn({
@@ -1796,6 +1918,12 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     if (!["http:", "https:"].includes(parsed.protocol)) {
       throw new BadRequestException(`${field}.url protocol is not allowed`);
     }
+    if (
+      value.contentKey !== undefined &&
+      !contentKeyIsValid(value.contentKey)
+    ) {
+      throw new BadRequestException(`${field}.contentKey is invalid`);
+    }
     return { ...value, url: value.url.trim() };
   }
 
@@ -1825,7 +1953,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
   private async persistPlayoutJournal(): Promise<void> {
     const all = [...this.playoutCommands.values()];
     const records = all.slice(-PLAYOUT_JOURNAL_LIMIT);
-    this.telemetry.observePlayoutJournal(records.length, all.length - records.length);
+    this.telemetry.observePlayoutJournal(
+      records.length,
+      all.length - records.length,
+    );
     const directory = dirname(this.playoutJournalPath);
     const temporary = `${this.playoutJournalPath}.tmp`;
     await mkdir(directory, { recursive: true });

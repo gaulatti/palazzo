@@ -22,10 +22,11 @@ import {
   type ProgramSongPayload,
   type ProgramInstantPayload,
   type ProgramPreflightRequest,
+  contentKeyIsValid,
 } from "./stream.service";
 import { BroadcastLifecycleService } from "./broadcast-lifecycle.service";
-import { ProgramMonitorService } from './program-monitor.service';
-import type { ServerResponse } from 'node:http';
+import { ProgramMonitorService } from "./program-monitor.service";
+import type { ServerResponse } from "node:http";
 import {
   FillerStoreService,
   type FillerPreparationRequest,
@@ -50,23 +51,25 @@ export class StreamController {
     private readonly monitor: ProgramMonitorService,
   ) {}
 
-  @Get('v1/programs/:programId/output/audio')
-  @Header('Cache-Control', 'no-store')
-  @Header('X-Accel-Buffering', 'no')
+  @Get("v1/programs/:programId/output/audio")
+  @Header("Cache-Control", "no-store")
+  @Header("X-Accel-Buffering", "no")
   async programAudio(
-    @Param('programId') programId: string,
+    @Param("programId") programId: string,
     @Res({ passthrough: true }) reply: { raw: ServerResponse },
   ): Promise<StreamableFile> {
     this.lifecycle.assertProgram(programId);
     const abort = new AbortController();
     const close = () => abort.abort();
-    reply.raw.once('close', close);
+    reply.raw.once("close", close);
     try {
       const output = await this.monitor.open(abort.signal);
-      output.stream.once('close', () => reply.raw.removeListener('close', close));
+      output.stream.once("close", () =>
+        reply.raw.removeListener("close", close),
+      );
       return new StreamableFile(output.stream, { type: output.type });
     } catch (error) {
-      reply.raw.removeListener('close', close);
+      reply.raw.removeListener("close", close);
       throw error;
     }
   }
@@ -191,6 +194,9 @@ export class StreamController {
     if (!data.playbackId?.trim() || data.playbackId.length > 200) {
       throw new BadRequestException("playbackId is invalid");
     }
+    if (data.contentKey !== undefined && !contentKeyIsValid(data.contentKey)) {
+      throw new BadRequestException("contentKey is invalid");
+    }
     return this.streamService.playInstant({
       ...data,
       playbackRequestId: data.playbackId,
@@ -275,12 +281,14 @@ export class StreamController {
  * The playback a song stop is scoped to (gaulatti/palazzo#69): undefined when the body names none (an unscoped stop).
  * A playbackId that is present must be a non-empty string of at most 200 characters, as on the instant route.
  */
-function scopedStopPlaybackId(body: { playbackId?: unknown } | undefined): string | undefined {
-  if (body === undefined || body === null || body.playbackId === undefined) return undefined;
+function scopedStopPlaybackId(
+  body: { playbackId?: unknown } | undefined,
+): string | undefined {
+  if (body === undefined || body === null || body.playbackId === undefined)
+    return undefined;
   const value = body.playbackId;
   if (typeof value !== "string" || !value.trim() || value.length > 200) {
     throw new BadRequestException("playbackId is invalid");
   }
   return value.trim();
 }
-

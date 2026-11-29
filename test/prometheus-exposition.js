@@ -75,6 +75,7 @@ function assertBoundedLabels(samples) {
       "trimmed",
       "whole",
       "unmeasured",
+      "digest_mismatch",
       "opened",
       "closed",
       "aborted",

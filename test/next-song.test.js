@@ -753,3 +753,26 @@ test("the script resolves a recued spot in place of the whole one and never hold
   assert.match(script, /bumper_pending := bumper_recued\(\)/);
   assert.match(script, /list\.iter\(fun \(r\) -> request\.destroy\(r\), bumper_recued\(\)\)\n\s+bumper_recued := \[\]/);
 });
+
+// gaulatti/palazzo#64 (sender contract): an announced spot's content key keys its measurement; a malformed one is a 400.
+test("a spot with a sender content key is measured under that key and cued out on its first play", async () => {
+  const { service, commands, onAir, announce } = await harness();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  service.trailingSilenceProbe = async () => { await gate; return { durationSeconds: 3, trailingSilenceSeconds: 0.6 }; };
+  onAir();
+  await announce({}, "next-b", { bumper: { ...SPOT, contentKey: "sha256:spot" } });
+  release();
+  await settle();
+  assert.match(commands.at(-1), /^palazzo\.recue_bumper spot-1 120\.\d+ /);
+  assert.ok(service.itemCueOuts.has("key:sha256:spot"));
+});
+
+test("a malformed spot content key is a 400 and nothing is sent", async () => {
+  for (const contentKey of ["", "a\nb", "x".repeat(201)]) {
+    const { commands, onAir, announce } = await harness();
+    onAir();
+    await rejects(announce({}, "next-b", { bumper: { ...SPOT, contentKey } }), 400, "invalid");
+    assert.deepEqual(commands, []);
+  }
+});
