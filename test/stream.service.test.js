@@ -675,14 +675,7 @@ test('measures a replaced instant again on the play after its content changes, a
   assert.equal(probes, 2);
   await service.playInstant({ url: `${base}?sig=e` });
   assert.match(commands.at(-1), /liq_cue_out="2.004"/);
-
-// gaulatti/palazzo#69: a scoped stop stops only the playback named, and only while it is on air.
-test('a scoped song stop stops the playback on air, never another, and an unscoped one still stops the song on air', async () => {
-  const { service, commands, telemetry } = streamService();
-  let onAir = null;
-  telemetry.currentSong = () => (onAir ? { playbackRequestId: onAir } : null);
-  const command = (id) => service.playSong({ url: `https://example.test/${id}.mp3`, playbackRequestId: id });
-  const flushes = () => commands.filter((command) => command === 'songs.flush_and_skip').length;
+});
 
 // gaulatti/palazzo#69 and #84: a scoped stop stops its playback when it is the pending song command, or the song on air
 // with no command pending; anything else changes nothing. What reaches telnet is asserted in each case.
