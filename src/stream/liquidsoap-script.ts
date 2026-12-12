@@ -8,8 +8,27 @@ export interface LiquidsoapScriptOptions {
   bitrate: number;
   fillerPlaylistPath: string;
   rtmpUrl?: string;
+  /**
+   * Fixed gain of the live input in dB (gaulatti/palazzo#92). Unset means 0 dB, which is unity. Bounded by
+   * LIVE_INPUT_GAIN_MIN_DB..LIVE_INPUT_GAIN_MAX_DB; the script builder refuses any other value.
+   */
+  liveInputGainDb?: number;
   /** How long Liquidsoap may take to resolve (download) one song request. */
   songRequestTimeoutMs: number;
+}
+
+/** The live input gain range in dB (gaulatti/palazzo#92): the ceiling is +12 dB, matching the instant range. */
+export const LIVE_INPUT_GAIN_MIN_DB = -24;
+export const LIVE_INPUT_GAIN_MAX_DB = 12;
+
+/** The linear factor for a gain in dB: 10^(dB/20). */
+export function gainDbToLinear(db: number): number {
+  return 10 ** (db / 20);
+}
+
+/** Liquidsoap float literal for a finite factor: always has a decimal point, never an exponent in this range. */
+function floatLiteral(value: number): string {
+  return Number.isInteger(value) ? `${value}.` : String(value);
 }
 
 function liqString(value: string): string {
@@ -53,9 +72,16 @@ export const LIVE_REJECTED_SECONDS = 30;
  * that connection open: the publisher keeps sending into nothing. A full collection finalises it, so the publisher is
  * reset and sees the failure. `on_error` also reports every normal end and shutdown, so only these two failures count.
  */
-const liveInputScript = (url: string): string => `# input.rtmp is this input.ffmpeg without the probe bound; its buffer and clock are unchanged.
+/** The live input's source after its gain stage (gaulatti/palazzo#92): unset (0 dB) is the plain input, unchanged. */
+const liveGainStage = (gainDb: number): string =>
+  gainDb === 0
+    ? "live = mksafe(live_input)"
+    : `# gaulatti/palazzo#92: a fixed gain on the live input.
+live = mksafe(amplify(override=null, ${floatLiteral(gainDbToLinear(gainDb))}, live_input))`;
+
+const liveInputScript = (url: string, gainDb: number): string => `# input.rtmp is this input.ffmpeg without the probe bound; its buffer and clock are unchanged.
 live_input = input.ffmpeg(format="live_flv", self_sync=true, int_args=[("listen", 1), ("analyzeduration", ${LIVE_PROBE_MICROSECONDS})], "${liqString(url)}")
-live = mksafe(live_input)
+${liveGainStage(gainDb)}
 live_connected = ref(false)
 live_rejected_at = ref(0.)
 live_rejections = ref(0)
@@ -88,7 +114,19 @@ end`;
 export function buildLiquidsoapScript(
   options: LiquidsoapScriptOptions,
 ): string {
-  const rtmpInput = options.rtmpUrl ? liveInputScript(options.rtmpUrl) : "";
+  const liveGainDb = options.liveInputGainDb ?? 0;
+  if (
+    !Number.isFinite(liveGainDb) ||
+    liveGainDb < LIVE_INPUT_GAIN_MIN_DB ||
+    liveGainDb > LIVE_INPUT_GAIN_MAX_DB
+  ) {
+    throw new Error(
+      `live input gain must be a finite dB value from ${LIVE_INPUT_GAIN_MIN_DB} to ${LIVE_INPUT_GAIN_MAX_DB}`,
+    );
+  }
+  const rtmpInput = options.rtmpUrl
+    ? liveInputScript(options.rtmpUrl, liveGainDb)
+    : "";
   const liveRejected = options.rtmpUrl ? "live_rejected()" : '""';
   const liveRejections = options.rtmpUrl ? "live_rejections()" : "0";
   const rtmpSource = options.rtmpUrl ? ", live" : "";
@@ -1592,6 +1630,14 @@ radio.on_frame(before=true, synchronous=true, fun () ->
 )
 main_volume = interactive.float("palazzo_main_volume", 1.)
 radio = amplify(override=null, main_volume, radio)
+# gaulatti/palazzo#92: the program bus limiter, always on (no wet switch, whatever the deck state). A lookahead
+# compressor at ratio 20 with a -6 dB threshold holds a +3 dBFS signal under the -1 dBTP ceiling with margin:
+# a peak detector leaves -5.6 dBFS, and an RMS detector (the sine's RMS is its peak less 3 dB, so it sees about
+# 0 dB) leaves -2.7 dBFS, which absorbs true-peak and MP3 overshoot. Its 5 ms lookahead covers the attack, and
+# its 200 ms release is the floor against audible pumping. The meter before it gives the gain reduction.
+radio_pre_limit = peak(id="radio_pre_limit_peak", duration=0.1, radio)
+get_pre_limit_peak = radio_pre_limit.peak
+radio = compress(threshold=-6., ratio=20., attack=1., release=200., knee=0., lookahead=0.005, radio_pre_limit)
 radio_rms = rms(id="radio_rms", duration=0.1, radio)
 get_rms = radio_rms.rms
 radio = peak(id="radio_peak", duration=0.1, radio_rms)
@@ -1599,6 +1645,19 @@ get_peak = radio.peak
 
 def finite_level(value)
   if float.is_nan(value) or float.is_infinite(value) then 0. else value end
+end
+
+# The program limiter's gain reduction in dB (gaulatti/palazzo#92): the level drop across it, from the 0.1 s peak
+# meters before and after it. Silence on either side reads 0 dB.
+def limiter_gain_reduction_db()
+  before = finite_level(get_pre_limit_peak())
+  after = finite_level(get_peak())
+  if before > 0. and after > 0. then
+    reduction = 20. * log10(before / after)
+    if reduction > 0. then reduction else 0. end
+  else
+    0.
+  end
 end
 
 server.register(
@@ -1632,6 +1691,7 @@ server.register(
       intro_peak=finite_level(get_intro_peak()),
       output_rms=finite_level(get_rms()),
       output_peak=finite_level(get_peak()),
+      limiter_gain_reduction_db=finite_level(limiter_gain_reduction_db()),
       live_on_air=${liveOnAir},
       live_rejected=${liveRejected},
       live_rejections=${liveRejections},

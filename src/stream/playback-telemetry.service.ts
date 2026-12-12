@@ -75,6 +75,8 @@ export interface LiquidsoapSnapshot {
   intro_peak: number;
   output_rms: number;
   output_peak: number;
+  /** The program limiter's gain reduction in dB (gaulatti/palazzo#92); absent on a Liquidsoap without it. */
+  limiter_gain_reduction_db?: number;
   live_on_air?: boolean;
   live_rejected?: string;
   live_rejections?: number;
@@ -405,6 +407,8 @@ export class PlaybackTelemetryService {
     { count: number; durationSeconds: number }
   >();
   private readonly baselineRegistry = new Registry();
+  /** The program limiter's gain reduction in dB, from the snapshot (gaulatti/palazzo#92). No labels. */
+  private readonly limiterGainReductionGauge: Gauge;
 
   constructor(config: ConfigService) {
     this.instanceId = config.get<string>('PALAZZO_INSTANCE_ID') ?? 'palazzo';
@@ -440,6 +444,11 @@ export class PlaybackTelemetryService {
       registers: [this.baselineRegistry],
     });
     buildInfo.set({ service: 'palazzo', version }, 1);
+    this.limiterGainReductionGauge = new Gauge({
+      name: 'palazzo_program_limiter_gain_reduction_db',
+      help: 'Gain reduction of the program bus limiter in dB: the level drop across it, from the 0.1 s peak meters.',
+      registers: [this.baselineRegistry],
+    });
   }
 
   /**
@@ -552,6 +561,9 @@ export class PlaybackTelemetryService {
     } else if (this.intro?.status === 'playing') {
       this.intro = null;
     }
+    this.limiterGainReductionGauge.set(
+      finiteOr(snapshot.limiter_gain_reduction_db ?? 0, 0),
+    );
     this.levels = {
       song: snapshot.playing
         ? level(snapshot.song_rms, snapshot.song_peak)

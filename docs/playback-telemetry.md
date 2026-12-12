@@ -201,6 +201,11 @@ Useful metrics:
 - `palazzo_process_*` and `palazzo_nodejs_*` runtime/process families
 - `palazzo_telemetry_connected`
 - `palazzo_telemetry_sample_age_seconds`
+- `palazzo_program_limiter_gain_reduction_db` (gauge, no labels): how far the
+  program bus limiter is pulling the output down right now, in dB (gaulatti/palazzo#92).
+  It is the level drop across the limiter from the 0.1 s peak meters before and
+  after it, so 0 when the limiter is idle. A value that stays high for long
+  stretches means the programme is over the ceiling most of the time.
 - `palazzo_telemetry_poll_failures_total`
 - `palazzo_telnet_reconnects_total`
 - `palazzo_liquidsoap_restarts_total`

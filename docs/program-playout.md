@@ -329,6 +329,23 @@ the song plays, and sent again with its cue-out through `palazzo.recue_bumper`
 - Headroom: while both songs are on air a limiter holds the sum under the
   true-peak ceiling, and a song entering under an overlap rises over at least
   0.25 s. With one song the limiter is dry (bit-identical output).
+- Program bus limiter (gaulatti/palazzo#92): after the main volume and before
+  the meters, the program bus always runs a lookahead limiter (ratio 20, 5 ms
+  lookahead, 1 ms attack, 200 ms release, threshold -6 dB). It has no wet
+  switch, so every deck state passes through it. It targets a -1 dBTP ceiling.
+  The -6 dB threshold leaves a +3 dBFS sine at about -5.6 dBFS under a peak
+  detector and about -2.7 dBFS under an RMS detector, so the margin covers
+  true-peak and MP3 overshoot. The station runtime test
+  (`test/runtime/verify-program-limiter.sh`) measures the output true peak and
+  confirms the ceiling. Its gain reduction is exported as
+  `palazzo_program_limiter_gain_reduction_db`. The overlap limiter on the song
+  chain is unchanged.
+- Instant gain (gaulatti/palazzo#92): an instant may carry `gainDb` from -24 to
+  0 dB. It plays at 10^(gainDb/20) and ignores `volume`; without `gainDb` it is
+  annotated as before. Values outside that range are refused with 400.
+- Live input gain (gaulatti/palazzo#92): `LIVE_INPUT_GAIN_DB` sets a fixed gain
+  on the RTMP live input, from -24 to +12 dB. Unset means 0 dB (unity). An invalid
+  value stops the station from starting.
 - Mechanism: two song decks. Deck `a` is the existing `songs` queue; the
   announced song waits resolved on the idle deck behind a closed gate and starts
   when the gate opens. A deck still finishing an overlapped song is never

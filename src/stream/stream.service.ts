@@ -15,7 +15,12 @@ import { ChildProcess, execFile, spawn } from "node:child_process";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { buildLiquidsoapScript } from "./liquidsoap-script";
+import {
+  LIVE_INPUT_GAIN_MAX_DB,
+  LIVE_INPUT_GAIN_MIN_DB,
+  buildLiquidsoapScript,
+  gainDbToLinear,
+} from "./liquidsoap-script";
 import {
   SILENCE_MIN_SECONDS,
   SILENCE_NOISE_DB,
@@ -57,6 +62,11 @@ export interface SongPayload {
 export interface InstantPayload {
   url: string;
   volume?: number;
+  /**
+   * A gain in dB for this instant, -24..0 (gaulatti/palazzo#92). It replaces the volume path: the instant plays at
+   * 10^(gainDb/20) and volume is ignored. Absent, the instant is annotated exactly as before.
+   */
+  gainDb?: number;
   playbackRequestId?: string;
   /** The sender's content key for the file (gaulatti/palazzo#64): keys the cue measurement. */
   contentKey?: string;
@@ -77,6 +87,27 @@ export const CUE_EDGE_BOUND_SECONDS = 10;
 /**
  * A sender's content key (gaulatti/palazzo#64): 1 to 200 characters with no line break. Anything else is refused.
  */
+/**
+ * The live input gain from LIVE_INPUT_GAIN_DB (gaulatti/palazzo#92): unset or empty is 0 dB; otherwise a decimal dB
+ * value from LIVE_INPUT_GAIN_MIN_DB to LIVE_INPUT_GAIN_MAX_DB. Anything else throws.
+ */
+export function parseLiveInputGainDb(raw: string | undefined): number {
+  const text = raw?.trim() ?? "";
+  if (text === "") return 0;
+  const value = Number(text);
+  if (
+    !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text) ||
+    !Number.isFinite(value) ||
+    value < LIVE_INPUT_GAIN_MIN_DB ||
+    value > LIVE_INPUT_GAIN_MAX_DB
+  ) {
+    throw new Error(
+      `LIVE_INPUT_GAIN_DB must be a number from ${LIVE_INPUT_GAIN_MIN_DB} to ${LIVE_INPUT_GAIN_MAX_DB}, got "${text}"`,
+    );
+  }
+  return value;
+}
+
 export function contentKeyIsValid(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -448,6 +479,10 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     const genre = this.config.get<string>("STREAM_GENRE") ?? "Various";
     const bitrate = Number(this.config.get<string>("BITRATE") ?? 128);
     const rtmpUrl = this.config.get<string>("RTMP_URL") || undefined;
+    // Read once at start: an invalid value throws here, so the station does not start (gaulatti/palazzo#92).
+    const liveInputGainDb = parseLiveInputGainDb(
+      this.config.get<string>("LIVE_INPUT_GAIN_DB"),
+    );
 
     const script = buildLiquidsoapScript({
       telnetPort: this.telnetPort,
@@ -458,6 +493,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       genre,
       bitrate,
       rtmpUrl,
+      liveInputGainDb,
       fillerPlaylistPath: this.fillerStore.activePlaylistPath,
       songRequestTimeoutMs: this.songRequestTimeoutMs,
     });
@@ -1022,9 +1058,11 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         palazzo_url: data.url,
         palazzo_kind: "instant",
         ...this.itemCue("instant", data.url, data.contentKey),
-        ...(data.volume === undefined
-          ? {}
-          : { liq_amplify: String(this.normalizeGain(data.volume, "volume")) }),
+        ...(data.gainDb !== undefined
+          ? { liq_amplify: String(gainDbToLinear(this.instantGainDb(data.gainDb))) }
+          : data.volume === undefined
+            ? {}
+            : { liq_amplify: String(this.normalizeGain(data.volume, "volume")) }),
       });
       await this.telnet.send(`instants.push ${uri}`);
       this.logger.log({
@@ -1137,6 +1175,18 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(
         `${field} must be a number between 0 and 5 seconds`,
       );
+    }
+    return value;
+  }
+
+  private instantGainDb(value: unknown): number {
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value < -24 ||
+      value > 0
+    ) {
+      throw new BadRequestException("gainDb must be a number between -24 and 0");
     }
     return value;
   }
