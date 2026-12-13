@@ -24,6 +24,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    # Deploy only a commit whose Palazzo CI push run passed.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for Palazzo CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 120); do
+            RUN="$(gh run list -R "$REPO" --workflow ci.yml --commit "$SHA" --event push --json status,conclusion,databaseId --limit 1 --jq '.[0] // empty')"
+            if [ -n "$RUN" ] && [ "$(jq -r .status <<<"$RUN")" = completed ]; then
+              CONCLUSION="$(jq -r .conclusion <<<"$RUN")"
+              echo "Palazzo CI run $(jq -r .databaseId <<<"$RUN") on $SHA: $CONCLUSION"
+              [ "$CONCLUSION" = success ] && exit 0
+              printf '::error title=CI did not pass::Palazzo CI concluded %s on %s; not deploying\n' "$CONCLUSION" "$SHA"
+              exit 1
+            fi
+            sleep 20
+          done
+          printf '::error title=CI gate timed out::No completed Palazzo CI push run on %s after 40 minutes\n' "$SHA"
+          exit 1
+
   build:
     runs-on: ubuntu-latest
 
@@ -53,7 +80,7 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [ci-gate, build]
     permissions:
       contents: read
       id-token: write
@@ -221,7 +248,7 @@ jobs:
               "chmod 0700 /tmp/deploy-palazzo.sh",
               "deployment_status=0; /tmp/deploy-palazzo.sh " + ([$user, $token, $icecastSecret, $image, $nginx, $programId] | map(@sh) | join(" ")) + " || deployment_status=$?; rm -f /tmp/deploy-palazzo.sh; exit $deployment_status"
             ] | join("\n")')"
-          PARAMETERS="$(jq -cn --arg command "$REMOTE_COMMAND" '{commands:[$command],executionTimeout:["600"]}')"
+          PARAMETERS="$(jq -cn --arg command "$REMOTE_COMMAND" '{commands:[$command],executionTimeout:["1200"]}')"
           COMMAND_ID="$(aws ssm send-command \
             --instance-ids "$CUMULUS_INSTANCE_ID" \
             --document-name AWS-RunShellScript \
@@ -230,7 +257,8 @@ jobs:
             --query 'Command.CommandId' \
             --output text)"
 
-          for _ in $(seq 1 120); do
+          # 260 polls x 5 s = 1300 s: the 1200 s SSM execution timeout (900 s host lock wait + 300 s body) plus margin.
+          for _ in $(seq 1 260); do
             if ! COMMAND_STATUS="$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "$CUMULUS_INSTANCE_ID" \
@@ -274,3 +302,28 @@ jobs:
           done
           echo 'Timed out waiting for Palazzo deployment'
           exit 1
+
+  report-failure:
+    # One open issue per failing streak, updated with each failed run.
+    runs-on: ubuntu-latest
+    needs: [ci-gate, build, deploy]
+    if: failure()
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the deploy failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TITLE='Palazzo deploy failed'
+          BODY="Deploy of \`$SHA\` failed: $RUN_URL"
+          NUMBER="$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\"))[0].number // empty")"
+          if [ -n "$NUMBER" ]; then
+            gh issue comment "$NUMBER" -R "$REPO" --body "$BODY"
+          else
+            gh issue create -R "$REPO" --title "$TITLE" --body "$BODY"
+          fi
