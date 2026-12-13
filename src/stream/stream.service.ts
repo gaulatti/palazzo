@@ -488,6 +488,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
       telnetPort: this.telnetPort,
       icecastPort: port,
       icecastPassword: password,
+      liveSourceAuthUrl: this.config.get<string>("LIVE_SOURCE_AUTH_URL") || undefined,
       mount,
       streamName,
       genre,

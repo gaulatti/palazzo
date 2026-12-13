@@ -78,6 +78,8 @@ export interface LiquidsoapSnapshot {
   /** The program limiter's gain reduction in dB (gaulatti/palazzo#92); absent on a Liquidsoap without it. */
   limiter_gain_reduction_db?: number;
   live_on_air?: boolean;
+  live_source_connected?: boolean;
+  live_source_user?: string | null;
   live_rejected?: string;
   live_rejections?: number;
   icecast_connected: boolean;

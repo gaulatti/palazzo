@@ -93,6 +93,7 @@ docker create --name palazzo-next \
   --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
   -p 127.0.0.1:3100:3100 \
   -p 127.0.0.1:8000:8000 \
+  -p 127.0.0.1:8005:8005 \
   -e NODE_ENV=production \
   -e PALAZZO_PORT=3100 \
   -e PALAZZO_INSTANCE_ID=palazzo-production \

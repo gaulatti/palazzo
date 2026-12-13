@@ -2,6 +2,8 @@ export interface LiquidsoapScriptOptions {
   telnetPort: number;
   icecastPort: number;
   icecastPassword: string;
+  /** Optional Alcántara source-auth endpoint. When absent, only the shared credential is accepted. */
+  liveSourceAuthUrl?: string;
   mount: string;
   streamName: string;
   genre: string;
@@ -67,6 +69,15 @@ export const LIVE_PROBE_MICROSECONDS = 500_000;
 export const LIVE_REJECTED_SECONDS = 30;
 
 /**
+ * The port of the Icecast source input (gaulatti/palazzo#95): BUTT, Mixxx and Rocket Broadcaster connect here to
+ * go on air. deploy/cumulus.sh publishes it on 127.0.0.1 only.
+ */
+export const HARBOR_PORT = 8005;
+
+/** The mount a presenter's source connects to (gaulatti/palazzo#95). */
+export const HARBOR_MOUNT = "/live";
+
+/**
  * The live input, with what happens to a publisher the probe cannot use (gaulatti/palazzo#73). No audio within the
  * probe (video only, or audio starting late) fails to decode before the input connects, and Liquidsoap 2.4.5 leaves
  * that connection open: the publisher keeps sending into nothing. A full collection finalises it, so the publisher is
@@ -111,6 +122,31 @@ def live_rejected()
   if live_rejected_at() > 0. and time() - live_rejected_at() < ${LIVE_REJECTED_SECONDS}. then "no-audio" else "" end
 end`;
 
+/**
+ * The Icecast source input on /live (gaulatti/palazzo#95). It logs in as the Icecast source user with the contribution
+ * credential, the same password the Icecast output uses. It is not ready until a source connects and logs in, so the
+ * program bus and the filler see it only while a presenter is on air. It is not mksafe'd: mksafe would make it always
+ * ready and so always outrank the playlist.
+ */
+const harborInputScript = (password: string, authUrl?: string): string => `# gaulatti/palazzo#95: authenticate source logins with the interim contribution credential.
+harbor_authenticated_user = ref("")
+def harbor_auth(credentials) =
+${authUrl ? `  try
+    response = http.post("${liqString(authUrl)}", headers=[("Content-Type", "application/json")], timeout=3., data=json.stringify({user=credentials.user, password=credentials.password}))
+    if response.status_code != 200 then false else
+      let json.parse ({allowed, displayName?} : {allowed: bool, displayName: string?}) = "#{response}"
+      if allowed then harbor_authenticated_user := if displayName == null or displayName == "" then credentials.user else displayName end end
+      allowed
+    end
+  catch _ do
+    false
+  end` : `  allowed = credentials.user == "source" and credentials.password == "${liqString(password)}"
+  if allowed then harbor_authenticated_user := credentials.user end
+  allowed`}
+end
+harbor_input = input.harbor(id="harbor_input", port=${HARBOR_PORT}, auth=harbor_auth, "${liqString(HARBOR_MOUNT)}")
+harbor_input.on_disconnect(synchronous=true, fun () -> harbor_authenticated_user := "")`;
+
 export function buildLiquidsoapScript(
   options: LiquidsoapScriptOptions,
 ): string {
@@ -131,7 +167,9 @@ export function buildLiquidsoapScript(
   const liveRejections = options.rtmpUrl ? "live_rejections()" : "0";
   const rtmpSource = options.rtmpUrl ? ", live" : "";
   const livePresence = options.rtmpUrl ? " or source.is_ready(live_input)" : "";
-  const liveOnAir = options.rtmpUrl ? "source.is_ready(live_input)" : "false";
+  const liveOnAir = options.rtmpUrl
+    ? "source.is_ready(live_input) or source.is_ready(harbor_input)"
+    : "source.is_ready(harbor_input)";
 
   return `#!/usr/bin/liquidsoap
 
@@ -1591,6 +1629,7 @@ filler_playlist = playlist(
 # and is still short of dead air. A song arriving takes the air at once.
 # A live RTMP input on the air counts too, so the filler does not play under it.
 ${rtmpInput}
+${harborInputScript(options.icecastPassword, options.liveSourceAuthUrl)}
 # Presence is read on the output's clock, once per frame, after radio (below), never from another thread.
 filler_last_on_air = ref(time())
 filler = switch(
@@ -1614,7 +1653,9 @@ songs_on_air = switch(
   track_sensitive=false,
   [({source.is_ready(songs) or source.is_ready(intros)}, ducked_songs)]
 )
-program_audio = fallback(track_sensitive=false, [songs_on_air, filler])
+playlist_or_filler = fallback(track_sensitive=false, [songs_on_air, filler])
+# gaulatti/palazzo#95: a connected source on /live outranks the playlist and the filler; fallback takes the first ready input.
+program_audio = fallback(track_sensitive=false, [harbor_input, playlist_or_filler])
 radio = add(normalize=false, [program_audio, instants${rtmpSource}])
 radio = mksafe(radio)
 station_title := fun () -> radio.insert_metadata([("title", "${liqString(options.streamName)}")])
@@ -1625,6 +1666,10 @@ station_title := fun () -> radio.insert_metadata([("title", "${liqString(options
 # 48 under load (production 2026-11-28 fix, CI run of verify-deck-marks.sh). On the clock it cannot race.
 radio.on_frame(before=true, synchronous=true, fun () ->
   if source.is_ready(songs) or source.is_ready(intros) or source.is_ready(instants_requests)${livePresence} then
+    filler_last_on_air := time()
+  end
+  # gaulatti/palazzo#95: a logged-in source on /live counts as presence, separately from the RTMP check above.
+  if source.is_ready(harbor_input) then
     filler_last_on_air := time()
   end
 )
@@ -1693,6 +1738,8 @@ server.register(
       output_peak=finite_level(get_peak()),
       limiter_gain_reduction_db=finite_level(limiter_gain_reduction_db()),
       live_on_air=${liveOnAir},
+      live_source_connected=source.is_ready(harbor_input),
+      live_source_user=if harbor_authenticated_user() == "" then null else harbor_authenticated_user() end,
       live_rejected=${liveRejected},
       live_rejections=${liveRejections},
       icecast_connected=icecast_connected(),
