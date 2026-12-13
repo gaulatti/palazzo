@@ -5,6 +5,24 @@ const test = require('node:test');
 
 const workflowPath = join(process.cwd(), '.github', 'workflows', 'deploy.yml');
 
+test('Cumulus acquires the shared host deploy lock before host operations', async () => {
+  const script = await readFile(join(process.cwd(), 'deploy', 'cumulus.sh'), 'utf8');
+  const descriptor = script.indexOf('exec 9>>/var/lock/macondo-deploy.lock');
+  const lock = script.indexOf('flock -w 900 9');
+  const timeout = script.indexOf("another deploy holds the host lock.");
+  const secrets = script.indexOf('aws secretsmanager');
+  const docker = script.indexOf('docker ');
+
+  assert.notEqual(descriptor, -1);
+  assert.notEqual(lock, -1);
+  assert.notEqual(timeout, -1);
+  assert.ok(descriptor < secrets);
+  assert.ok(lock < secrets);
+  assert.ok(descriptor < docker);
+  assert.ok(lock < docker);
+  assert.ok(lock < timeout);
+});
+
 test('deployment fails before replacing production when prerequisites are absent', async () => {
   const workflow = await readFile(workflowPath, 'utf8');
   const failFast = workflow.indexOf('set -eu');

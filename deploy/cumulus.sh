@@ -10,6 +10,13 @@ nginx_config_base64="$5"
 program_id="$6"
 docker_config_dir='/tmp/palazzo-docker-config'
 
+# Serialize host deploys (gaulatti/palazzo#96).
+exec 9>>/var/lock/macondo-deploy.lock
+if ! flock -w 900 9; then
+  echo 'another deploy holds the host lock.'
+  exit 1
+fi
+
 test -n "$icecast_secret_id"
 test -n "$program_id"
 icecast_source_password="$(aws secretsmanager get-secret-value \
