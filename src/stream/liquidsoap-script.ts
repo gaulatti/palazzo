@@ -1669,7 +1669,11 @@ radio.on_frame(before=true, synchronous=true, fun () ->
   if source.is_ready(songs) or source.is_ready(intros) or source.is_ready(instants_requests)${livePresence} then
     filler_last_on_air := time()
   end
-  # gaulatti/palazzo#95: a logged-in source on /live counts as presence, separately from the RTMP check above.
+  end
+)
+# gaulatti/palazzo#95: a logged-in source on /live counts as presence, separately from the RTMP check above.
+radio.on_frame(before=true, synchronous=true, fun () ->
+  begin
   if source.is_ready(harbor_input) then
     filler_last_on_air := time()
   end
