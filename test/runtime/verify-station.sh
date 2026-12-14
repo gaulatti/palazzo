@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run --rm --detach --name "$station_container" \
+docker run --detach --name "$station_container" \
   --publish 127.0.0.1::3100 \
   --log-driver=local \
   --log-opt max-size=10m \
