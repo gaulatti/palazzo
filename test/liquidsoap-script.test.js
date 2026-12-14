@@ -143,6 +143,23 @@ test("escapes user-controlled Liquidsoap string values", () => {
   );
 });
 
+test("keeps integer-valued non-zero live gain as a Liquidsoap float literal", () => {
+  const script = buildLiquidsoapScript({
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "password",
+    mount: "/stream",
+    streamName: "Name",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+    rtmpUrl: "rtmp://example.test/live",
+    liveInputGainDb: 6.020599913279624,
+  });
+
+  assert.ok(script.includes("amplify(override=null, 2., live_input)"));
+});
+
 // gaulatti/palazzo#73: the live input is ready as soon as half a second identifies it, and is otherwise the
 // input input.rtmp builds: a listening live_flv input on its own clock with the default buffer.
 test("bounds how long the live input is probed before it is ready", () => {
