@@ -30,7 +30,7 @@ export function gainDbToLinear(db: number): number {
 
 /** Liquidsoap float literal for a finite factor: always has a decimal point, never an exponent in this range. */
 function floatLiteral(value: number): string {
-  return Number.isInteger(value) ? `${value}.` : String(value);
+  return String(value).replace(/^(-?\d+)$/, "$1.");
 }
 
 function liqString(value: string): string {

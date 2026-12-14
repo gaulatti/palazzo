@@ -5,6 +5,12 @@ station_image="${1:-palazzo:ci}"
 station_container="palazzo-ci-${RANDOM}-${RANDOM}"
 station_work=$(mktemp -d)
 cleanup() {
+  local status=$?
+  # On a failed run, print the station's own logs before the container is removed, so the CI log shows the cause.
+  if [ "$status" -ne 0 ]; then
+    echo "station container $station_container exited with status $status; its logs follow:"
+    docker logs "$station_container" 2>&1 || true
+  fi
   docker rm --force "$station_container" >/dev/null 2>&1 || true
   rm -rf "$station_work"
 }

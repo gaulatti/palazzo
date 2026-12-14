@@ -64,7 +64,12 @@ test('deployments publish only the API and Icecast and never allow private media
     const published = [...text.matchAll(/(?:^|\s)(?:-p|--publish)\s+((?:\d+\.){3}\d+:.+?)\s*\\?$|^\s*-\s*"(127\.0\.0\.1:[^"]+)"/gm)].map((m) => (m[1] ?? m[2]).trim());
     assert.ok(published.length >= 2, `${file} lists its published ports`);
     for (const port of published) {
-      assert.match(port, /:(3100|8000|\$\{ICECAST_PORT:-8000\})$/, `${file} publishes ${port}`);
+      // Loopback-only publishes of the form 127.0.0.1:<port>:<port> are not public (the lead's ruling on gaulatti/palazzo#45).
+      const loopbackOnly = /^127\.0\.0\.1:(\d+):\1$/.test(port);
+      assert.ok(
+        loopbackOnly || /:(3100|8000|\$\{ICECAST_PORT:-8000\})$/.test(port),
+        `${file} publishes ${port}`,
+      );
     }
     if (file !== 'compose.yml') assert.doesNotMatch(text, /PALAZZO_MEDIA_ALLOW_PRIVATE/, file);
   }
