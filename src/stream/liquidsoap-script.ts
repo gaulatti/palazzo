@@ -1665,12 +1665,14 @@ station_title := fun () -> radio.insert_metadata([("title", "${liqString(options
 # 2.4.5 died at startup with CamlinternalLazy.Undefined ("Error while starting source switch"), 3 to 5 runs in
 # 48 under load (production 2026-11-28 fix, CI run of verify-deck-marks.sh). On the clock it cannot race.
 radio.on_frame(before=true, synchronous=true, fun () ->
+  begin
   if source.is_ready(songs) or source.is_ready(intros) or source.is_ready(instants_requests)${livePresence} then
     filler_last_on_air := time()
   end
   # gaulatti/palazzo#95: a logged-in source on /live counts as presence, separately from the RTMP check above.
   if source.is_ready(harbor_input) then
     filler_last_on_air := time()
+  end
   end
 )
 main_volume = interactive.float("palazzo_main_volume", 1.)
@@ -1688,13 +1690,13 @@ get_rms = radio_rms.rms
 radio = peak(id="radio_peak", duration=0.1, radio_rms)
 get_peak = radio.peak
 
-def finite_level(value)
+def finite_level(value) =
   if float.is_nan(value) or float.is_infinite(value) then 0. else value end
 end
 
 # The program limiter's gain reduction in dB (gaulatti/palazzo#92): the level drop across it, from the 0.1 s peak
 # meters before and after it. Silence on either side reads 0 dB.
-def limiter_gain_reduction_db()
+def limiter_gain_reduction_db() =
   before = finite_level(get_pre_limit_peak())
   after = finite_level(get_peak())
   if before > 0. and after > 0. then

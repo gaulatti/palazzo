@@ -70,7 +70,7 @@ test("generates a private authoritative telemetry script", () => {
   // sources at startup (CamlinternalLazy.Undefined, 2026-11-28).
   assert.match(
     script,
-    /radio = mksafe\(radio\)\nstation_title := [^\n]*\n(#[^\n]*\n)*radio\.on_frame\(before=true, synchronous=true, fun \(\) ->\n  if source\.is_ready\(songs\)/,
+    /radio = mksafe\(radio\)\nstation_title := [^\n]*\n(#[^\n]*\n)*radio\.on_frame\(before=true, synchronous=true, fun \(\) ->\n  begin\n  if source\.is_ready\(songs\)/,
   );
   assert.doesNotMatch(script, /thread\.run\(every=/);
   // gaulatti/palazzo#48: without a live input nothing else counts as on air.
