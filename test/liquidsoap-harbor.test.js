@@ -78,7 +78,7 @@ test("a connected harbor source counts as filler presence, separately from the R
   for (const script of [withRtmp, withoutRtmp]) {
     assert.match(
       script,
-      /radio\.on_frame\(before=true, synchronous=true, fun \(\) ->[\s\S]*if source\.is_ready\(harbor_input\) then\n\s*filler_last_on_air := time\(\)\n\s*end\n\)/,
+      /radio\.on_frame\(before=true, synchronous=true, fun \(\) ->[\s\S]*if source\.is_ready\(harbor_input\) then\n\s*filler_last_on_air := time\(\)\n\s*end\n\s*end\n\)/,
     );
   }
   // The existing RTMP presence line is unchanged.
