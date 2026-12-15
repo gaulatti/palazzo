@@ -10,6 +10,8 @@ set -e
 # Defaults for Icecast configuration.
 ICECAST_PORT="${ICECAST_PORT:-8000}"
 PASS="${ICECAST_SOURCE_PASSWORD:-palazzo-source}"
+# The mount Liquidsoap publishes to (stream.service.ts reads the same ICECAST_MOUNT); the fallback mount covers it.
+ICECAST_MOUNT="${ICECAST_MOUNT:-/stream}"
 
 # Write Icecast config — all authentication uses the same password
 # and CORS is wide-open so browser-based clients can connect.
@@ -20,7 +22,7 @@ cat > /etc/icecast2/icecast.xml << EOF
     <hostname>localhost</hostname>
     <limits>
         <clients>150</clients>
-        <sources>2</sources>
+        <sources>3</sources>
         <queue-size>2097152</queue-size>
         <client-timeout>30</client-timeout>
         <header-timeout>15</header-timeout>
@@ -61,12 +63,23 @@ cat > /etc/icecast2/icecast.xml << EOF
             <group>icecast</group>
         </changeowner>
     </security>
+    <mount>
+        <mount-name>${ICECAST_MOUNT}</mount-name>
+        <fallback-mount>/fallback</fallback-mount>
+        <fallback-override>1</fallback-override>
+    </mount>
 </icecast>
 EOF
 
 # The HLS output writes its playlist and segments into the Icecast webroot, so the directory must exist before
 # Liquidsoap starts. Icecast serves it under /hls/ (deploy/cumulus.nginx.conf).
 mkdir -p /usr/share/icecast2/web/hls
+
+# Fallback feeder: a separate ffmpeg process that loops the 30 s station loop onto /fallback. Icecast moves listeners
+# there when the Liquidsoap source on ICECAST_MOUNT drops (fallback-override 1), so their connection keeps streaming
+# while Liquidsoap restarts. It is not a Liquidsoap output, so it survives the Liquidsoap child. The loop retries
+# until Icecast accepts the source (it is not up yet) and starts it again if it exits.
+while true; do ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i /app/station-loop.mp3 -c copy -content_type audio/mpeg -f mp3 icecast://source:${PASS}@127.0.0.1:${ICECAST_PORT}/fallback; sleep 1; done &
 
 # Start Icecast in the background.
 icecast2 -c /etc/icecast2/icecast.xml -b

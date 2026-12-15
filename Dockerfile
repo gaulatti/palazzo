@@ -43,6 +43,10 @@ RUN npm run build
 
 RUN mkdir -p /var/lib/palazzo/fillers /run/palazzo
 
+# Station loop for the Icecast /fallback mount (docker-entrypoint.sh). A 30 s placeholder tone generated here with the
+# installed ffmpeg, so no binary is committed.
+RUN ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=44100 -t 30 -ac 2 -ar 44100 -b:a 128k /app/station-loop.mp3
+
 # Entrypoint script that generates Icecast config and starts services.
 COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh

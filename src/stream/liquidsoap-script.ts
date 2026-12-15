@@ -1798,8 +1798,8 @@ output.file.hls(
   id="hls_output",
   playlist="stream.m3u8",
   segment_duration=6.,
-  directory="/usr/share/icecast2/web/hls",
-  %ffmpeg(format="mpegts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")),
+  "/usr/share/icecast2/web/hls",
+  [("stream", %ffmpeg(format="mpegts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")))],
   radio
 )
 `;

@@ -524,7 +524,9 @@ test("adds an AAC-LC mount and HLS output that carry the same metadata as the MP
   assert.doesNotMatch(aac, /on_connect|on_disconnect/);
 
   // HLS: file output on the same radio source, playlist stream.m3u8 under the Icecast webroot.
-  assert.match(script, /output\.file\.hls\(\n  id="hls_output",\n  playlist="stream\.m3u8",\n  segment_duration=6\.,\n  directory="\/usr\/share\/icecast2\/web\/hls",\n  %ffmpeg\(format="mpegts", %audio\(codec="aac", channels=2, samplerate=44100, b="48k"\)\),\n  radio\n\)/);
+  // Liquidsoap 2.4.5 takes the directory as the unlabeled string and the (name, format) specs as a list; there is no
+  // `directory` argument (the call failed to parse with it).
+  assert.match(script, /output\.file\.hls\(\n  id="hls_output",\n  playlist="stream\.m3u8",\n  segment_duration=6\.,\n  "\/usr\/share\/icecast2\/web\/hls",\n  \[\("stream", %ffmpeg\(format="mpegts", %audio\(codec="aac", channels=2, samplerate=44100, b="48k"\)\)\)\],\n  radio\n\)/);
 
   // The AAC and HLS outputs come after the MP3 hooks so the runtime cut point still holds.
   assert.ok(script.indexOf("icecast_output.on_disconnect") < script.indexOf('id="aac_icecast_output"'));
