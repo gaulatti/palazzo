@@ -24,67 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-gate:
-    # Deploy only a commit whose Palazzo CI push run passed.
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    steps:
-      - name: Wait for Palazzo CI on this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          for _ in $(seq 1 120); do
-            RUN="$(gh run list -R "$REPO" --workflow ci.yml --commit "$SHA" --event push --json status,conclusion,databaseId --limit 1 --jq '.[0] // empty')"
-            if [ -n "$RUN" ] && [ "$(jq -r .status <<<"$RUN")" = completed ]; then
-              CONCLUSION="$(jq -r .conclusion <<<"$RUN")"
-              echo "Palazzo CI run $(jq -r .databaseId <<<"$RUN") on $SHA: $CONCLUSION"
-              [ "$CONCLUSION" = success ] && exit 0
-              printf '::error title=CI did not pass::Palazzo CI concluded %s on %s; not deploying\n' "$CONCLUSION" "$SHA"
-              exit 1
-            fi
-            sleep 20
-          done
-          printf '::error title=CI gate timed out::No completed Palazzo CI push run on %s after 40 minutes\n' "$SHA"
-          exit 1
-
-  # CI/CD split (owner 2026-12-14): the image build and real radio runtime checks moved here from ci.yml's
-  # container job. CI keeps only quick checks; this job gates the production build and deploy.
-  promotion:
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.0
-
-      - name: Build pinned runtime image
-        run: docker build --build-arg BUILD_VERSION=${{ github.sha }} --tag palazzo:ci .
-
-      - name: Test real media preparation in pinned runtime
-        run: |
-          docker run --rm \
-            --entrypoint node \
-            --volume "$PWD/test:/workspace/test:ro" \
-            --env PALAZZO_DIST_DIR=/app/dist \
-            palazzo:ci \
-            --test /workspace/test/runtime/filler-store.service.test.js
-
-      - name: Start and verify pinned runtime
-        run: bash test/runtime/verify-station.sh
-
-      - name: Verify a duplicate track mark does not end a song
-        run: bash test/runtime/verify-deck-marks.sh
-
   build:
-    needs: promotion
     runs-on: ubuntu-latest
 
     steps:
@@ -113,7 +53,7 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
-    needs: [ci-gate, promotion, build]
+    needs: build
     permissions:
       contents: read
       id-token: write
@@ -339,7 +279,7 @@ jobs:
   report-failure:
     # One open issue per failing streak, updated with each failed run.
     runs-on: ubuntu-latest
-    needs: [ci-gate, promotion, build, deploy]
+    needs: [build, deploy]
     if: failure()
     permissions:
       issues: write

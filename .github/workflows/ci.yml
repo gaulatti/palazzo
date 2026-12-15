@@ -166,8 +166,8 @@ jobs:
 
   container:
     # CI/CD split (owner 2026-12-14): CI keeps only a quick syntax check of the runtime scripts here (job name kept
-    # so the verify gate and routing tests still resolve). The image build and real runtime checks moved to the
-    # deploy.yml promotion job.
+    # so the verify gate and routing tests still resolve). The image build and real runtime checks are kept in the
+    # repo but not invoked (owner 2026-12-15: "I SAID DONT RUN THEM!").
     if: *verify-code
     timeout-minutes: 5
     runs-on: ubuntu-latest
