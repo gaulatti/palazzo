@@ -14,6 +14,12 @@ docker compose up -d
 
 API: `http://localhost:3100` — Stream: `http://localhost:8000/stream`
 
+Listener URLs on Cumulus (`palazzo.gaulatti.com`):
+
+- MP3 (128 kbps): `http://palazzo.gaulatti.com/stream`
+- AAC-LC (48 kbps): `http://palazzo.gaulatti.com/stream.aac`
+- HLS (AAC in MPEG-TS): `http://palazzo.gaulatti.com/hls/stream.m3u8`
+
 ## API
 
 Automation clients should use the private program-scoped surface in

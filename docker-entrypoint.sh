@@ -19,7 +19,7 @@ cat > /etc/icecast2/icecast.xml << EOF
     <admin>admin@localhost</admin>
     <hostname>localhost</hostname>
     <limits>
-        <clients>100</clients>
+        <clients>150</clients>
         <sources>2</sources>
         <queue-size>2097152</queue-size>
         <client-timeout>30</client-timeout>
@@ -63,6 +63,10 @@ cat > /etc/icecast2/icecast.xml << EOF
     </security>
 </icecast>
 EOF
+
+# The HLS output writes its playlist and segments into the Icecast webroot, so the directory must exist before
+# Liquidsoap starts. Icecast serves it under /hls/ (deploy/cumulus.nginx.conf).
+mkdir -p /usr/share/icecast2/web/hls
 
 # Start Icecast in the background.
 icecast2 -c /etc/icecast2/icecast.xml -b

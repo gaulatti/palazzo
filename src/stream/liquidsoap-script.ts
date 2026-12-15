@@ -1780,5 +1780,27 @@ icecast_output.on_disconnect(
   synchronous=true,
   fun () -> icecast_connected := false
 )
+# AAC-LC 48 kbps copy of the same program on <mount>.aac. Only the MP3 output above gates icecast_connected.
+output.icecast(
+  id="aac_icecast_output",
+  %ffmpeg(format="adts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")),
+  host="127.0.0.1", port=${options.icecastPort},
+  password="${liqString(options.icecastPassword)}",
+  mount="${liqString(options.mount)}.aac",
+  name="${liqString(options.streamName)}",
+  genre="${liqString(options.genre)}",
+  description="${liqString(options.streamName)}",
+  icy_metadata=["song", "title", "artist", "cover_url"],
+  radio
+)
+# HLS (AAC in MPEG-TS, 6 s segments) written into the Icecast webroot and served under /hls/.
+output.file.hls(
+  id="hls_output",
+  playlist="stream.m3u8",
+  segment_duration=6.,
+  directory="/usr/share/icecast2/web/hls",
+  %ffmpeg(format="mpegts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")),
+  radio
+)
 `;
 }

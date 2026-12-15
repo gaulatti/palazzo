@@ -485,3 +485,48 @@ test("prepares a commanded song before cutting the song on air", () => {
   assert.match(script, /songs_queue\.set_queue\(\[\]\)\n    songs_queue\.skip\(\)\n    songs_queue\.push\(r\)/);
   assert.match(script, /event_type="command_prepare"/);
 });
+
+test("adds an AAC-LC mount and HLS output that carry the same metadata as the MP3 mount", () => {
+  const script = buildLiquidsoapScript({
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "secret",
+    mount: "/stream",
+    streamName: "Palazzo",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+  });
+
+  // The MP3 output text is unchanged: same encoder, mount and hooks.
+  assert.match(script, /icecast_output = output\.icecast\(\n  id="icecast_output",\n  %mp3\(bitrate=128\),/);
+  assert.match(script, /  mount="\/stream",\n/);
+
+  const mp3Block = script.match(/icecast_output = output\.icecast\([\s\S]*?\n\)\n/)[0];
+  const aacBlock = script.match(/output\.icecast\(\n  id="aac_icecast_output",[\s\S]*?\n\)\n/);
+  assert.ok(aacBlock, "AAC icecast output is generated");
+  const aac = aacBlock[0];
+
+  // Second Icecast output: AAC-LC 48 kbps on <mount>.aac, sourced from the same radio source.
+  assert.match(aac, /%ffmpeg\(format="adts", %audio\(codec="aac", channels=2, samplerate=44100, b="48k"\)\),/);
+  assert.match(aac, /  mount="\/stream\.aac",\n/);
+  assert.match(aac, /\n  radio\n\)\n$/);
+
+  // Identical name, genre, description and icy_metadata on both mounts.
+  const pick = (block, key) => block.match(new RegExp(`\\n  ${key}=(.*),\\n`))?.[1];
+  for (const key of ["name", "genre", "description", "icy_metadata"]) {
+    assert.ok(pick(mp3Block, key) !== undefined, `MP3 output sets ${key}`);
+    assert.equal(pick(aac, key), pick(mp3Block, key), `${key} matches the MP3 output`);
+  }
+  assert.equal(pick(aac, "icy_metadata"), '["song", "title", "artist", "cover_url"]');
+
+  // The AAC output does not gate readiness: only the MP3 output has hooks.
+  assert.doesNotMatch(aac, /on_connect|on_disconnect/);
+
+  // HLS: file output on the same radio source, playlist stream.m3u8 under the Icecast webroot.
+  assert.match(script, /output\.file\.hls\(\n  id="hls_output",\n  playlist="stream\.m3u8",\n  segment_duration=6\.,\n  directory="\/usr\/share\/icecast2\/web\/hls",\n  %ffmpeg\(format="mpegts", %audio\(codec="aac", channels=2, samplerate=44100, b="48k"\)\),\n  radio\n\)/);
+
+  // The AAC and HLS outputs come after the MP3 hooks so the runtime cut point still holds.
+  assert.ok(script.indexOf("icecast_output.on_disconnect") < script.indexOf('id="aac_icecast_output"'));
+  assert.ok(script.indexOf('id="aac_icecast_output"') < script.indexOf("output.file.hls("));
+});
