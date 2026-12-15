@@ -28,8 +28,8 @@ const assertBoundedLocalLogging = (definition, expectedContainers) => {
 test('preserves the on-premises gate and adds the fail-closed Cumulus path', () => {
   assert.equal(
     workflow.match(/uses: actions\/checkout@v4/g)?.length,
-    3,
-    'the promotion and independent deploy jobs must each check out their definitions',
+    2,
+    'the build and deploy jobs must each check out their definitions',
   );
   assert.match(workflow, /if: vars\.ON_PREMISES == 'true'/);
   assert.match(workflow, /if: vars\.ON_PREMISES != 'true'/);
@@ -70,9 +70,10 @@ test('keeps every deployment container log local and bounded', () => {
   assert.doesNotMatch(compose, /awslogs|\/services\/palazzo/);
   assert.match(runtimeCheck, /HostConfig\.LogConfig\.Type == "local"/);
   assert.match(runtimeCheck, /"max-file":"3","max-size":"10m"/);
-  // The real runtime check left CI (quick syntax check only) for deploy promotion.
+  // Owner ruling 2026-12-15: the real runtime checks are kept in the repo but not invoked by any pipeline.
+  // CI runs only a quick syntax check of the runtime scripts; deploy.yml must not reference verify-station.
   assert.match(ciWorkflow, /bash -n test\/runtime\/verify-station\.sh/);
-  assert.match(workflow, /run: bash test\/runtime\/verify-station\.sh/);
+  assert.doesNotMatch(workflow, /verify-station/);
 
   assert.match(workflow, /docker logs --tail 200 palazzo-candidate/);
   assert.match(workflow, /docker logs --tail 200 palazzo/);
