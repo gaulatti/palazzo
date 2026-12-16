@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { McpMetrics } from './metrics';
+import { McpMetrics } from './mcp-metrics';
+import { consentPage } from './mcp-pages';
 export const PUBLIC_ORIGIN = 'https://palazzo.gaulatti.com';
 export const STORE_MAX = 1000;
 const [PENDING_TTL, CODE_TTL, CALLBACK, HOSTS] = [600_000, 60_000, `${PUBLIC_ORIGIN}/oauth/callback`, ['chatgpt.com', 'claude.ai', 'claude.com', 'www.cursor.com']];
@@ -83,9 +84,8 @@ export class McpOAuthService {
     const consent = url.protocol === 'https:' ? id() : undefined;
     const key = this.put(this.pending, PENDING_TTL, { redirectUri, challenge, createdAt: this.now(), state: typeof state === 'string' ? state : undefined, bindHash: sha(bind), consent });
     if (!consent) return this.done('authorize', true, this.toUpstream(key, bind));
-    // An allowlisted host and base64url values only, so nothing in the page needs escaping.
-    const fields = Object.entries({ pending: key, mac: this.mac(consent, key).toString('base64url'), bind }).map(([name, value]) => `<input type="hidden" name="${name}" value="${value}">`);
-    return this.done('consent', true, { status: 200, html: `<!doctype html><meta charset="utf-8"><h1>Connect ${url.hostname} to Palazzo?</h1><form method="post" action="/oauth/authorize">${fields.join('')}<button>Continue</button></form>`,
+    const html = consentPage(url.hostname, { pending: key, mac: this.mac(consent, key).toString('base64url'), bind });
+    return this.done('consent', true, { status: 200, html,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': `palazzo_oauth_consent=${consent}; HttpOnly; Secure; SameSite=Strict; Path=/oauth; Max-Age=600` } });
   }
   private mac = (nonce: string, key: string) => createHmac('sha256', this.secret).update(`${nonce}.${key}`).digest();

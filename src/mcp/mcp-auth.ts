@@ -1,4 +1,4 @@
-import { McpMetrics } from './metrics';
+import { McpMetrics } from './mcp-metrics';
 export const [READ_KEY, WRITE_KEY] = ['palazzo:programs:read', 'palazzo:playback:write'];
 export type AuthorizeDecision = { decision: 'allow'; subject: string } | { decision: 'deny' | 'undecidable' };
 /** Pompeii Authorize behind an injected interface; a rejection means unreachable. */

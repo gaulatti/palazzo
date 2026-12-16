@@ -9,7 +9,7 @@ import { PlaybackTelemetryService } from './playback-telemetry.service';
 import { BroadcastLifecycleService } from './broadcast-lifecycle.service';
 import { FillerStoreService } from './filler-store.service';
 import { MediaRelay } from './media-relay';
-import { McpMetrics } from '../mcp/metrics';
+import { McpMetrics } from '../mcp/mcp-metrics';
 
 /**
  * Stream feature module.

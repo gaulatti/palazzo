@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const test = require('node:test');
-const { McpOAuthService, isAcceptedCallback, PUBLIC_ORIGIN, STORE_MAX } = require('../dist/mcp/oauth');
-const { McpMetrics } = require('../dist/mcp/metrics');
+const { McpOAuthService, isAcceptedCallback, PUBLIC_ORIGIN, STORE_MAX } = require('../dist/mcp/mcp-oauth');
+const { McpMetrics } = require('../dist/mcp/mcp-metrics');
 
 const VERIFIER = 'verifier-verifier-verifier-verifier-1234';
 const CHALLENGE = crypto.createHash('sha256').update(VERIFIER).digest('base64url');
@@ -144,7 +144,7 @@ test('the stores are bounded', async () => {
 });
 
 test('the default Cognito exchange posts the code and reads the access token', async (t) => {
-  const { cognitoExchange } = require('../dist/mcp/oauth');
+  const { cognitoExchange } = require('../dist/mcp/mcp-oauth');
   const seen = [];
   const answers = [{ ok: true, json: async () => ({ access_token: 'a.b.c' }) }, { ok: false, json: async () => ({}) }];
   t.mock.method(globalThis, 'fetch', async (url, init) => { seen.push([String(url), String(init.body)]); return answers.shift(); });
@@ -172,7 +172,7 @@ test('without owner-supplied Cognito settings authorize fails closed with 503', 
 });
 
 test('cognitoFromEnv requires a well-formed domain and client id', () => {
-  const { cognitoFromEnv } = require('../dist/mcp/oauth');
+  const { cognitoFromEnv } = require('../dist/mcp/mcp-oauth');
   assert.equal(cognitoFromEnv({}), undefined);
   assert.equal(cognitoFromEnv({ COGNITO_DOMAIN: 'evil/x', COGNITO_CLIENT_ID: 'abc' }), undefined);
   assert.deepEqual(cognitoFromEnv({ COGNITO_DOMAIN: 'https://a.example.test/', COGNITO_CLIENT_ID: 'abc' }), { domain: 'a.example.test', clientId: 'abc' });

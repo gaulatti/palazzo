@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { McpMetrics } = require('../dist/mcp/metrics');
+const { McpMetrics } = require('../dist/mcp/mcp-metrics');
 const { StreamController } = require('../dist/stream/stream.controller');
 const { parseExposition } = require('./prometheus-exposition');
 

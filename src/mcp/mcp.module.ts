@@ -6,10 +6,10 @@ import { StreamService, type ProgramInstantPayload } from '../stream/stream.serv
 import { BroadcastLifecycleService } from '../stream/broadcast-lifecycle.service';
 import { queueProgramInstant, queueProgramSong } from '../stream/stream.controller';
 import { McpController } from './mcp.controller';
-import { McpAuthService, UnreachableAuthorize } from './auth';
-import { McpMetrics } from './metrics';
-import { McpOAuthService } from './oauth';
-import type { McpPlayback } from './tools';
+import { McpAuthService, UnreachableAuthorize } from './mcp-auth';
+import { McpMetrics } from './mcp-metrics';
+import { McpOAuthService } from './mcp-oauth';
+import type { McpPlayback } from './mcp-tools';
 /** Fixed-length idempotency key (the service limits keys to 200 characters). */
 export const idempotencyKey = (playbackId: string) => `mcp-${createHash('sha256').update(playbackId).digest('hex').slice(0, 48)}`;
 /** The tools write through the REST routes' own code path (queueProgramSong, queueProgramInstant). */

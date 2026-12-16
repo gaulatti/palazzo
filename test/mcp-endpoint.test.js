@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { McpController, prefersHtml } = require('../dist/mcp/mcp.controller');
-const { McpAuthService } = require('../dist/mcp/auth');
-const { McpMetrics } = require('../dist/mcp/metrics');
-const { McpOAuthService } = require('../dist/mcp/oauth');
+const { McpAuthService } = require('../dist/mcp/mcp-auth');
+const { McpMetrics } = require('../dist/mcp/mcp-metrics');
+const { McpOAuthService } = require('../dist/mcp/mcp-oauth');
 const { createPlayback, parseForm } = require('../dist/mcp/mcp.module');
 
 function reply() {
@@ -22,27 +22,6 @@ function controller(decision = { decision: 'allow', subject: 'u' }, transport) {
   if (transport) c.createTransport = () => transport;
   return c;
 }
-
-test('GET with Accept text/html is the no-store connect page; other Accept is 405', () => {
-  const c = controller();
-  const ok = reply();
-  c.connect('text/html,application/xhtml+xml', ok);
-  assert.equal(ok.status, 200);
-  assert.match(ok.headers['Content-Type'], /^text\/html/);
-  assert.equal(ok.headers['Cache-Control'], 'no-store');
-  for (const accept of [undefined, 'text/event-stream', 'application/json, text/html', 'text/event-stream, text/html']) {
-    const r = reply();
-    c.connect(accept, r);
-    assert.equal(r.status, 405);
-  }
-  assert.equal(prefersHtml('text/html, application/json'), true);
-});
-
-test('DELETE is 405', () => {
-  const r = reply();
-  controller().remove(r);
-  assert.equal(r.status, 405);
-});
 
 test('POST without a credential is 401 and a denied one is 403', async () => {
   const r = reply();

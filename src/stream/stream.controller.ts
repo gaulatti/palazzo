@@ -27,7 +27,7 @@ import {
 } from "./stream.service";
 import { BroadcastLifecycleService } from "./broadcast-lifecycle.service";
 import { ProgramMonitorService } from "./program-monitor.service";
-import { McpMetrics } from "../mcp/metrics";
+import { McpMetrics } from "../mcp/mcp-metrics";
 import type { ServerResponse } from "node:http";
 import {
   FillerStoreService,

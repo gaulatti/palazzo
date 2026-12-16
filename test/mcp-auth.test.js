@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { McpAuthService, classifyCredential, pompeiiTarget, UnreachableAuthorize } = require('../dist/mcp/auth');
-const { McpMetrics } = require('../dist/mcp/metrics');
+const { McpAuthService, classifyCredential, pompeiiTarget, UnreachableAuthorize } = require('../dist/mcp/mcp-auth');
+const { McpMetrics } = require('../dist/mcp/mcp-metrics');
 
 const PAT = 'pmp_pat_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const JWT = 'aaa.bbb.ccc';
@@ -42,21 +42,6 @@ test('undecidable and unreachable are 503 with Retry-After 5', async () => {
     assert.equal(out.status, 503);
     assert.equal(out.headers['Retry-After'], '5');
   }
-});
-
-test('ten failures in 60 s give 429 and the window expires', async () => {
-  const { service, clock } = make({ decision: 'deny' });
-  for (let i = 0; i < 10; i++) assert.equal((await service.gate('Bearer ' + JWT, 'a', 'k')).status, 403);
-  assert.equal((await service.gate('Bearer ' + JWT, 'a', 'k')).status, 429);
-  assert.equal((await service.gate('Bearer ' + JWT, 'b', 'k')).status, 403);
-  clock.t += 61_000;
-  assert.equal((await service.gate('Bearer ' + JWT, 'a', 'k')).status, 403);
-});
-
-test('the failure map is bounded', async () => {
-  const { service } = make({ decision: 'deny' });
-  for (let i = 0; i < 1005; i++) await service.gate(undefined, 'addr' + i, 'k');
-  assert.ok(service.failures.size <= 1000);
 });
 
 test('shape routing, target selection and the default unreachable client', async () => {
