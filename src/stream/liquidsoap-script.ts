@@ -1696,6 +1696,32 @@ radio_rms = rms(id="radio_rms", duration=0.1, radio)
 get_rms = radio_rms.rms
 radio = peak(id="radio_peak", duration=0.1, radio_rms)
 get_peak = radio.peak
+# gaulatti/palazzo#106-1: the HLS segments carry the song's cover and playback id as ID3 frames beside the TIT2 and
+# TPE1 they already carry. Liquidsoap 2.4's HLS ID3 writer keeps a metadata key only if its lowercase form is in
+# settings.encoder.metadata.export, and writes it only if the key is an ID3v2 frame id (or a name it maps to one, such
+# as title for TIT2). Any other key, such as "cover", is dropped. The frame body is a one-byte encoding (UTF-8) then
+# the value. So the keys are the frame ids "WXXX" and "TXXX", exported as "wxxx" and "txxx". Each value is the user
+# frame's description, a NUL (\\000) and then the URL or text: WXXX "cover" <url> and TXXX "palazzo_playback_id" <id>.
+# test/runtime/verify-hls-id3.sh reads the frames of a real segment and checks the frame id, description and value
+# separately. The map builds these keys from cover_url and palazzo_playback_id on every block and never reads old
+# ones. strip=false keeps title and artist. A block without a cover (a spot, an instant, a filler) writes no WXXX,
+# so no cover of the previous song stays on the air. ICY is unaffected: icy_metadata names song, title, artist and
+# cover_url, and StreamTitle is built from those.
+settings.encoder.metadata.export.set(list.append(settings.encoder.metadata.export(), ["wxxx", "txxx"]))
+def hls_id3_frames(m) =
+  cover = metadata_value("cover_url", m)
+  playback = metadata_value("palazzo_playback_id", m)
+  cover_frame = if cover == "" then [] else [("WXXX", "cover\\000#{cover}")] end
+  playback_frame = if playback == "" then [] else [("TXXX", "palazzo_playback_id\\000#{playback}")] end
+  list.append(cover_frame, playback_frame)
+end
+radio = metadata.map(
+  id="id3_frames",
+  insert_missing=true,
+  strip=false,
+  hls_id3_frames,
+  radio
+)
 
 def finite_level(value) =
   if float.is_nan(value) or float.is_infinite(value) then 0. else value end
