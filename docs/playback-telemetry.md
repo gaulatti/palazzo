@@ -358,3 +358,21 @@ Node 22.22.0 image by immutable digest. Before changing either digest:
 
 The unscoped root playback routes were retired and return a normal 404; the
 program-scoped routes are the only playback control and telemetry surface.
+
+## Public now-playing (gaulatti/palazzo#106)
+
+Two root routes are public through nginx: `GET /now-playing.json` and
+`GET /now-playing/events` (SSE). Both serve one program,
+`PALAZZO_PUBLIC_PROGRAM_ID`, or this instance's `PROGRAM_ID` when unset; any
+other program is a 404. The document has the same keys for every `kind`, with
+nulls where a key does not apply:
+
+- `song`: `playbackId`, `title`, `artist`, `album`, `coverUrl`, `startedAt`;
+- `live`: the live input is on air, every other key null;
+- `idle`: nothing on air, every other key null.
+
+It never carries `url`, the signed media URL, or any internal ID but
+`playbackId`. The JSON answers `Access-Control-Allow-Origin: *` and
+`Cache-Control: no-store`. The SSE stream emits `now-playing` on connect and
+on each change, and a `keep-alive` event every 15 s. Everything else under
+`/v1/…` stays private.

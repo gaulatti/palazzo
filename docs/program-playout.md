@@ -119,7 +119,10 @@ be decoded is still dropped by Liquidsoap without this event.
 
 `POST /playback/song` accepts two optional analysis groups inside `song`, next
 to `url`, `playbackId`, `title`, `artist` and `coverUrl`, as Alcantara sends
-them, plus an optional `song.duration` in seconds:
+them, plus an optional `song.duration` in seconds. It also accepts an optional
+`song.album` string (at most 200 characters; blank is absent). It is never
+required. On air, the file's album tag wins; without one, the sent album is
+used (gaulatti/palazzo#106):
 
 ```ts
 segue?: { cueInSeconds; cueOutSeconds; fadeInSeconds; fadeOutSeconds; overlapSeconds }

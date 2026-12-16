@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { MetricsInterceptor } from './metrics.interceptor';
 import { StreamController } from './stream.controller';
+import { NowPlayingController } from './now-playing.controller';
 import { StreamService } from './stream.service';
 import { ProgramMonitorService } from './program-monitor.service';
 import { PlaybackTelemetryService } from './playback-telemetry.service';
@@ -18,7 +19,7 @@ import { MediaRelay } from './media-relay';
  * orchestrator) can reuse it.
  */
 @Module({
-  controllers: [StreamController],
+  controllers: [StreamController, NowPlayingController],
   providers: [
     MediaRelay,
     PlaybackTelemetryService,

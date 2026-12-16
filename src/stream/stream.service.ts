@@ -197,11 +197,26 @@ export interface SongLoudness {
 
 export type SongAnalysisGroup = "segue" | "loudness";
 
+/**
+ * The optional album a song command sends (gaulatti/palazzo#106): accepted and stored, never required. Blank is
+ * absent; a non-string or one over 200 characters is refused.
+ */
+export function optionalAlbum(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.length > 200) {
+    throw new BadRequestException("song.album is invalid");
+  }
+  const album = value.trim();
+  return album === "" ? undefined : album;
+}
+
 export interface ProgramSongPayload {
   song: ProgramAsset & {
     title?: string;
     artist?: string;
     coverUrl?: string;
+    /** The song's album (gaulatti/palazzo#106). Optional; the file's album tag wins on air. */
+    album?: string;
     segue?: SongSegue;
     loudness?: SongLoudness;
     duration?: number;
@@ -792,6 +807,8 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException("a bounded Idempotency-Key is required");
       }
       const song = this.validateProgramAsset(programId, data?.song, "song");
+      const album = optionalAlbum(data.song.album);
+      if (album) this.telemetry.rememberCommandAlbum(song.playbackId, album);
       const introPayload = data?.intro;
       const intro = introPayload
         ? this.validateProgramAsset(programId, introPayload, "intro")
@@ -1469,6 +1486,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     return this.serializeOperation(async () => {
       const key = idempotencyKey?.trim() ?? "";
       let song: ProgramAsset;
+      let album: string | undefined;
       let bumper: ProgramAsset | null = null;
       try {
         if (!key || key.length > 200) throw new Error("idempotency");
@@ -1476,6 +1494,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
           throw new Error("intro");
         }
         song = this.validateProgramAsset(programId, data.song, "song");
+        album = optionalAlbum(data.song.album);
         if (/\s/.test(song.playbackId)) throw new Error("playbackId");
         if (data.bumper !== undefined) {
           if (!data.bumper || typeof data.bumper !== "object") {
@@ -1497,6 +1516,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
         this.telemetry.observeNextRequest("invalid");
         throw new BadRequestException({ ok: false, reason: "invalid" });
       }
+      if (album) this.telemetry.rememberCommandAlbum(song.playbackId, album);
       const fingerprint = JSON.stringify(canonicalValue(data));
       const digest = this.commandDigest(key);
       const prior = this.nextCommands.get(digest);

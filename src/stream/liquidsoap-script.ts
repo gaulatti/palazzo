@@ -186,6 +186,7 @@ current_request_id = ref("")
 current_title = ref("")
 current_artist = ref("")
 current_cover_url = ref("")
+current_album = ref("")
 current_url = ref("")
 current_started_at = ref(0.)
 current_intro_playing = ref(false)
@@ -215,6 +216,7 @@ def remember_event(event_type, meta) =
       title=metadata_value("title", meta),
       artist=metadata_value("artist", meta),
       cover_url=metadata_value("cover_url", meta),
+      album=metadata_value("album", meta),
       url=metadata_value("palazzo_url", meta),
       occurred_at=time()
     })
@@ -966,6 +968,7 @@ def watch_deck(name, deck) =
         current_title := metadata_value("title", meta)
         current_artist := metadata_value("artist", meta)
         current_cover_url := metadata_value("cover_url", meta)
+        current_album := metadata_value("album", meta)
         current_url := metadata_value("palazzo_url", meta)
         current_started_at := time()
         remember_event("track_started", meta)
@@ -1723,6 +1726,7 @@ server.register(
       title=current_title(),
       artist=current_artist(),
       cover_url=current_cover_url(),
+      album=current_album(),
       url=current_url(),
       started_at=current_started_at(),
       elapsed=finite_level(active_deck_source().elapsed()),

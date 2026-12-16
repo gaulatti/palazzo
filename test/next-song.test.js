@@ -812,3 +812,29 @@ test("a malformed spot content key is a 400 and nothing is sent", async () => {
     assert.deepEqual(commands, []);
   }
 });
+
+test("an announcement stores an optional album and refuses an invalid one", async () => {
+  const { telemetry, onAir, announce } = await harness();
+  onAir();
+  await announce({ album: " Some Album " });
+  assert.equal(telemetry.commandAlbums.get("song-b"), "Some Album");
+  await rejects(
+    announce({ playbackId: "song-c", album: 7 }, "next-c"),
+    400,
+    "invalid",
+  );
+});
+
+test("a program song command stores an optional album", async () => {
+  const { service, telemetry } = await harness();
+  await service.playProgramSong("program-one", "command-album", {
+    song: {
+      programId: "program-one",
+      playbackId: "song-album",
+      url: "https://example.test/a.mp3",
+      title: "A",
+      album: " Some Album ",
+    },
+  });
+  assert.equal(telemetry.commandAlbums.get("song-album"), "Some Album");
+});

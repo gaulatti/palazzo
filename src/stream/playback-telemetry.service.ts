@@ -38,6 +38,8 @@ export interface LiquidsoapLifecycleEvent {
   title: string;
   artist: string;
   cover_url: string;
+  /** The file's album tag, empty when the file has none (gaulatti/palazzo#106). */
+  album?: string;
   url: string;
   /**
    * On next_withdrawn: replaced, withdrawn, flushed or not_ready. On track_skipped: replacement, operator,
@@ -56,6 +58,8 @@ export interface LiquidsoapSnapshot {
   title: string;
   artist: string;
   cover_url: string;
+  /** The file's album tag, empty when the file has none (gaulatti/palazzo#106). */
+  album?: string;
   url: string;
   started_at: number;
   elapsed: number;
@@ -189,6 +193,7 @@ export interface PlaybackState {
 export const PALAZZO_CAPABILITIES = ['next.bumper'] as const;
 
 const MAX_REPLAY_EVENTS = 512;
+const COMMAND_ALBUM_LIMIT = 256;
 const SEQUENCE_RESERVATION_SIZE = 1_000_000_000;
 const LEVEL_EVENT_INTERVAL_MS = 100;
 const BUILD_VERSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -260,6 +265,11 @@ export class PlaybackTelemetryService {
   private staleSince: string | null = null;
   private lastSampleAt: string | null = null;
   private track: PlaybackState['track'] = null;
+  // The file's album tag for the track on air (gaulatti/palazzo#106). Kept beside `track`, not in it, so the
+  // private playback state keeps its shape.
+  private trackAlbum: string | null = null;
+  // Album names from the song command, by playbackId, for a file without an album tag (gaulatti/palazzo#106).
+  private readonly commandAlbums = new Map<string, string>();
   private intro: PlaybackState['intro'] = null;
   private positionSeconds = 0;
   private remainingSeconds: number | null = null;
@@ -538,6 +548,7 @@ export class PlaybackTelemetryService {
       }
     } else if (snapshot.playing) {
       this.track = trackFromSnapshot(snapshot);
+      this.trackAlbum = snapshot.album || null;
       // Liquidsoap's elapsed time on a cut song starts at 0 at the cue-in;
       // report the position relative to the file instead.
       this.positionSeconds =
@@ -886,6 +897,29 @@ export class PlaybackTelemetryService {
     };
   }
 
+  /**
+   * The album of the track on air (gaulatti/palazzo#106): the file's album tag, else the album the song command
+   * sent, else null. Null when nothing is on air.
+   */
+  currentAlbum(): string | null {
+    if (!this.track) return null;
+    return (
+      this.trackAlbum ??
+      this.commandAlbums.get(this.track.playbackRequestId) ??
+      null
+    );
+  }
+
+  /** Remembers the album a song command sent for a playback, bounded to the newest COMMAND_ALBUM_LIMIT. */
+  rememberCommandAlbum(playbackId: string, album: string): void {
+    this.commandAlbums.delete(playbackId);
+    this.commandAlbums.set(playbackId, album);
+    if (this.commandAlbums.size > COMMAND_ALBUM_LIMIT) {
+      const oldest = this.commandAlbums.keys().next().value as string;
+      this.commandAlbums.delete(oldest);
+    }
+  }
+
   subscribe(lastEventId?: string): Observable<PlaybackEvent> {
     const replay = lastEventId ? this.eventsAfter(lastEventId) : [];
     // #56: a cursor that is no longer in the replay window (evicted, or from
@@ -1149,6 +1183,7 @@ export class PlaybackTelemetryService {
         url: event.url,
         startedAt: occurredAt,
       };
+      this.trackAlbum = event.album || null;
       this.emit('track.started', data, occurredAt);
       this.countPlayoutTransition('started');
       this.emit(
