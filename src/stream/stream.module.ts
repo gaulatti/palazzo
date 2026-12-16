@@ -9,6 +9,7 @@ import { PlaybackTelemetryService } from './playback-telemetry.service';
 import { BroadcastLifecycleService } from './broadcast-lifecycle.service';
 import { FillerStoreService } from './filler-store.service';
 import { MediaRelay } from './media-relay';
+import { McpMetrics } from '../mcp/metrics';
 
 /**
  * Stream feature module.
@@ -22,6 +23,7 @@ import { MediaRelay } from './media-relay';
   controllers: [StreamController, NowPlayingController],
   providers: [
     MediaRelay,
+    McpMetrics,
     PlaybackTelemetryService,
     FillerStoreService,
     StreamService,
@@ -29,6 +31,6 @@ import { MediaRelay } from './media-relay';
     BroadcastLifecycleService,
     { provide: APP_INTERCEPTOR, useClass: MetricsInterceptor },
   ],
-  exports: [StreamService, PlaybackTelemetryService, FillerStoreService],
+  exports: [StreamService, PlaybackTelemetryService, FillerStoreService, BroadcastLifecycleService, McpMetrics],
 })
 export class StreamModule {}

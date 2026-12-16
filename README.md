@@ -211,3 +211,7 @@ child process directly. These dependency corrections preserve metric contracts.
 
 See [automatic Clouseau CI upgrades](docs/automatic-ci-upgrades.md) for the trusted
 central source, frozen engine identity, receipt compatibility and diagnostics.
+
+## MCP
+
+See [docs/mcp.md](docs/mcp.md) for the `/mcp` endpoint, its sign-in, tools, write rules and `palazzo_mcp_*` metrics.

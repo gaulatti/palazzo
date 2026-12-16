@@ -14,6 +14,7 @@ import {
   Res,
   Sse,
   StreamableFile,
+  Optional,
 } from "@nestjs/common";
 import { map, Observable } from "rxjs";
 import {
@@ -26,11 +27,32 @@ import {
 } from "./stream.service";
 import { BroadcastLifecycleService } from "./broadcast-lifecycle.service";
 import { ProgramMonitorService } from "./program-monitor.service";
+import { McpMetrics } from "../mcp/metrics";
 import type { ServerResponse } from "node:http";
 import {
   FillerStoreService,
   type FillerPreparationRequest,
 } from "./filler-store.service";
+
+/** The one code path for a song, shared by the REST route and the MCP write tool (gaulatti/palazzo#105). */
+export async function queueProgramSong(lifecycle: BroadcastLifecycleService, streamService: StreamService, programId: string, idempotencyKey: string | undefined, data: ProgramSongPayload) {
+  lifecycle.assertProgram(programId);
+  await streamService.engineReady();
+  lifecycle.startFromPlaybackCommand();
+  return streamService.playProgramSong(programId, idempotencyKey, data);
+}
+
+/** The one code path for an instant (jingle), shared by the REST route and the MCP write tool. */
+export async function queueProgramInstant(lifecycle: BroadcastLifecycleService, streamService: StreamService, programId: string, data: ProgramInstantPayload) {
+  lifecycle.assertProgram(programId);
+  await streamService.engineReady();
+  lifecycle.requireReady();
+  if (!data.url) throw new BadRequestException("url is required");
+  if (data.programId !== programId) throw new BadRequestException("instant belongs to another program");
+  if (!data.playbackId?.trim() || data.playbackId.length > 200) throw new BadRequestException("playbackId is invalid");
+  if (data.contentKey !== undefined && !contentKeyIsValid(data.contentKey)) throw new BadRequestException("contentKey is invalid");
+  return streamService.playInstant({ ...data, playbackRequestId: data.playbackId });
+}
 
 /**
  * REST controller for radio stream operations.
@@ -49,6 +71,7 @@ export class StreamController {
     private readonly lifecycle: BroadcastLifecycleService,
     private readonly fillerStore: FillerStoreService,
     private readonly monitor: ProgramMonitorService,
+    @Optional() private readonly mcpMetrics: McpMetrics = new McpMetrics(),
   ) {}
 
   @Get("v1/programs/:programId/output/audio")
@@ -127,10 +150,7 @@ export class StreamController {
     @Headers("idempotency-key") idempotencyKey: string | undefined,
     @Body() data: ProgramSongPayload,
   ) {
-    this.lifecycle.assertProgram(programId);
-    await this.streamService.engineReady();
-    this.lifecycle.startFromPlaybackCommand();
-    return this.streamService.playProgramSong(programId, idempotencyKey, data);
+    return queueProgramSong(this.lifecycle, this.streamService, programId, idempotencyKey, data);
   }
 
   @Put("v1/programs/:programId/playback/next")
@@ -186,23 +206,7 @@ export class StreamController {
     @Param("programId") programId: string,
     @Body() data: ProgramInstantPayload,
   ) {
-    this.lifecycle.assertProgram(programId);
-    await this.streamService.engineReady();
-    this.lifecycle.requireReady();
-    if (!data.url) throw new BadRequestException("url is required");
-    if (data.programId !== programId) {
-      throw new BadRequestException("instant belongs to another program");
-    }
-    if (!data.playbackId?.trim() || data.playbackId.length > 200) {
-      throw new BadRequestException("playbackId is invalid");
-    }
-    if (data.contentKey !== undefined && !contentKeyIsValid(data.contentKey)) {
-      throw new BadRequestException("contentKey is invalid");
-    }
-    return this.streamService.playInstant({
-      ...data,
-      playbackRequestId: data.playbackId,
-    });
+    return queueProgramInstant(this.lifecycle, this.streamService, programId, data);
   }
 
   @Post("v1/programs/:programId/playback/instant/stop")
@@ -254,7 +258,7 @@ export class StreamController {
   @Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
   async getMetrics(): Promise<string> {
     const telemetry = await this.streamService.telemetry.renderMetrics();
-    return `${telemetry}${this.fillerStore.renderMetrics()}${this.lifecycle.renderMetrics()}${this.streamService.renderMediaMetrics()}${await this.monitor.renderMetrics()}`;
+    return `${telemetry}${this.fillerStore.renderMetrics()}${this.lifecycle.renderMetrics()}${this.streamService.renderMediaMetrics()}${await this.monitor.renderMetrics()}${this.mcpMetrics.render()}`;
   }
 
   /**

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { McpModule } from './mcp/mcp.module';
 import { StreamModule } from './stream/stream.module';
 
 /**
@@ -14,6 +15,7 @@ import { StreamModule } from './stream/stream.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     StreamModule,
+    McpModule,
   ],
 })
 export class AppModule {}

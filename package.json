@@ -18,6 +18,7 @@
     "stream:build": "docker build -t palazzo-stream -f Dockerfile.stream ."
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^11.0.1",

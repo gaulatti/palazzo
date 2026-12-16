@@ -1,0 +1,32 @@
+import { createHash } from 'node:crypto';
+import { Logger, Module } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import { StreamModule } from '../stream/stream.module';
+import { StreamService, type ProgramInstantPayload } from '../stream/stream.service';
+import { BroadcastLifecycleService } from '../stream/broadcast-lifecycle.service';
+import { queueProgramInstant, queueProgramSong } from '../stream/stream.controller';
+import { McpController } from './mcp.controller';
+import { McpAuthService, UnreachableAuthorize } from './auth';
+import { McpMetrics } from './metrics';
+import { McpOAuthService } from './oauth';
+import type { McpPlayback } from './tools';
+/** Fixed-length idempotency key (the service limits keys to 200 characters). */
+export const idempotencyKey = (playbackId: string) => `mcp-${createHash('sha256').update(playbackId).digest('hex').slice(0, 48)}`;
+/** The tools write through the REST routes' own code path (queueProgramSong, queueProgramInstant). */
+export const createPlayback = (lifecycle: BroadcastLifecycleService, stream: StreamService, programId = lifecycle.programId): McpPlayback => ({
+  programId: () => programId, state: () => lifecycle.getState(),
+  queueSong: (url, playbackId, title, artist) => queueProgramSong(lifecycle, stream, programId, idempotencyKey(playbackId), { song: { programId, url, playbackId, title, artist } }),
+  queueJingle: (url, playbackId) => queueProgramInstant(lifecycle, stream, programId, { url, playbackId, programId } as ProgramInstantPayload) });
+export const parseForm = (_request: unknown, payload: string, done: (error: null, body: unknown) => void) => done(null, Object.fromEntries(new URLSearchParams(payload)));
+const FORM = 'application/x-www-form-urlencoded';
+@Module({ imports: [StreamModule], controllers: [McpController], providers: [
+  { provide: McpAuthService, inject: [McpMetrics], useFactory: (metrics: McpMetrics) => new McpAuthService(new UnreachableAuthorize(), metrics) },
+  { provide: McpOAuthService, inject: [McpMetrics], useFactory: (metrics: McpMetrics) => new McpOAuthService(metrics) },
+  { provide: 'MCP_PLAYBACK', inject: [BroadcastLifecycleService, StreamService], useFactory: createPlayback },
+  { provide: 'MCP_LOGGER', useFactory: () => new Logger('McpAudit') }] })
+export class McpModule {
+  constructor(private readonly host: HttpAdapterHost) {}
+  onModuleInit(fastify = this.host.httpAdapter?.getInstance?.()): void {
+    if (fastify && !fastify.hasContentTypeParser(FORM)) fastify.addContentTypeParser(FORM, { parseAs: 'string' }, parseForm);
+  }
+}

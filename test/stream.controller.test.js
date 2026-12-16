@@ -60,13 +60,14 @@ test('metrics render on the private control interface', async () => {
       },
     },
     { renderMetrics: async () => '' },
+    { render: () => 'palazzo_mcp_auth_total{result="allow"} 1\n' },
   );
 
   const response = await controller.getMetrics();
 
   assert.equal(
     response,
-    'palazzo_build_info 1\npalazzo_filler_prepared_versions 1\npalazzo_filler_unbound_while_running 0\npalazzo_media_fetch_total{path="song",result="ok"} 0\n',
+    'palazzo_build_info 1\npalazzo_filler_prepared_versions 1\npalazzo_filler_unbound_while_running 0\npalazzo_media_fetch_total{path="song",result="ok"} 0\npalazzo_mcp_auth_total{result="allow"} 1\n',
   );
   assert.deepEqual(calls, [['render'], ['filler-render'], ['lifecycle-render'], ['media-render']]);
 });
