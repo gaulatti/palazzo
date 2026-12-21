@@ -24,6 +24,7 @@ WORKDIR /app
 # only the companion daemons and tools needed by the combined runtime.
 RUN mkdir -p /var/lib/apt/lists/partial \
   && apt-get update && apt-get install -y --no-install-recommends \
+  awscli \
   ca-certificates \
   ffmpeg \
   lame \

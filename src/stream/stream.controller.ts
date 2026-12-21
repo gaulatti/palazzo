@@ -28,6 +28,7 @@ import {
 import { BroadcastLifecycleService } from "./broadcast-lifecycle.service";
 import { ProgramMonitorService } from "./program-monitor.service";
 import { McpMetrics } from "../mcp/mcp-metrics";
+import { CondellControl } from "./condell-control";
 import type { ServerResponse } from "node:http";
 import {
   FillerStoreService,
@@ -72,6 +73,7 @@ export class StreamController {
     private readonly fillerStore: FillerStoreService,
     private readonly monitor: ProgramMonitorService,
     @Optional() private readonly mcpMetrics: McpMetrics = new McpMetrics(),
+    @Optional() private readonly condell?: CondellControl,
   ) {}
 
   @Get("v1/programs/:programId/output/audio")
@@ -258,7 +260,7 @@ export class StreamController {
   @Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
   async getMetrics(): Promise<string> {
     const telemetry = await this.streamService.telemetry.renderMetrics();
-    return `${telemetry}${this.fillerStore.renderMetrics()}${this.lifecycle.renderMetrics()}${this.streamService.renderMediaMetrics()}${await this.monitor.renderMetrics()}${this.mcpMetrics.render()}`;
+    return `${telemetry}${this.fillerStore.renderMetrics()}${this.lifecycle.renderMetrics()}${this.streamService.renderMediaMetrics()}${await this.monitor.renderMetrics()}${this.mcpMetrics.render()}${this.condell?.renderMetrics() ?? ""}`;
   }
 
   /**

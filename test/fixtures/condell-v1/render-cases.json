@@ -1,0 +1,225 @@
+{
+  "comment": "Vendored, pinned condell v1 cases for the render role (radio), written from the text of gaulatti/condell#1 (control.proto, spec/condell-v1.md rules 1-7 and threats) while condell's own kit (#1-3) is still to come. Each step is a gRPC call through Palazzo's StreamControl handler with a fake Authorizer (authorizer.json). Every case also checks that no response and no log line carries a token or a target key.",
+  "contract": "condell/v1",
+  "defaults": {
+    "order": {
+      "stream_id": "radio-1",
+      "role": 3,
+      "generation": 1,
+      "lease_seconds": 60,
+      "render": { "radio_automation": { "ref": "palazzo" } },
+      "outputs": [{ "id": "copa", "url": "rtmp://copacabana.internal/radio", "key": "radio-1?key=pmp_pat_SECRETKEY0001" }]
+    }
+  },
+  "cases": [
+    {
+      "id": "capabilities-render-radio",
+      "rule": "1-1",
+      "steps": [
+        { "rpc": "Capabilities", "expect": { "code": "OK", "contract": "condell/v1", "roles": [3], "max_streams": 1, "output_schemes": ["rtmp", "rtmps", "icecast"] } }
+      ]
+    },
+    {
+      "id": "rule1-no-token",
+      "rule": "1",
+      "threat": "Random actor sends an order",
+      "steps": [
+        { "rpc": "Apply", "expect": { "code": "UNAUTHENTICATED" } },
+        { "rpc": "List", "expect": { "code": "UNAUTHENTICATED" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule1-unknown-token",
+      "rule": "1",
+      "threat": "Random actor sends an order",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-random-actor", "expect": { "code": "UNAUTHENTICATED" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule1-stream-key-cannot-order",
+      "rule": "1",
+      "threat": "A stolen token redirects outputs",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-obs-publish", "expect": { "code": "PERMISSION_DENIED" } },
+        { "rpc": "Get", "token": "tok-obs-publish", "stream_id": "radio-1", "expect": { "code": "PERMISSION_DENIED" } },
+        { "rpc": "Stop", "token": "tok-ops-admin", "stream_id": "radio-1", "generation": 1, "expect": { "code": "PERMISSION_DENIED" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule1-authorizer-down-fails-closed-live-stream-flows",
+      "rule": "1",
+      "threat": "Pompeii is down",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "expect": { "code": "OK", "holder": "alice", "state": "LIVE" } },
+        { "authorizer": "down" },
+        { "advance_seconds": 31 },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 2 }, "expect": { "code": "UNAVAILABLE", "reason": "authorizer-unavailable" } },
+        { "rpc": "Stop", "token": "tok-alice", "stream_id": "radio-1", "generation": 1, "expect": { "code": "UNAVAILABLE", "reason": "authorizer-unavailable" } },
+        { "expect_renderer": { "outputs": ["copa"] } },
+        { "authorizer": "up" },
+        { "rpc": "Get", "token": "tok-alice", "stream_id": "radio-1", "expect": { "code": "OK", "holder": "alice", "generation": 1 } }
+      ]
+    },
+    {
+      "id": "rule1-revoked-token-replay",
+      "rule": "1",
+      "threat": "Replay of a captured Apply",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-revoked", "expect": { "code": "UNAUTHENTICATED" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule2-holder-claim",
+      "rule": "2",
+      "threat": "A second principal hijacks a live stream",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "expect": { "code": "OK", "holder": "alice" } },
+        { "rpc": "Apply", "token": "tok-bob", "order": { "generation": 9, "outputs": [{ "id": "evil", "url": "rtmp://copacabana.internal/radio", "key": "bob" }] }, "expect": { "code": "FAILED_PRECONDITION", "reason": "stream-claimed" } },
+        { "rpc": "Stop", "token": "tok-bob", "stream_id": "radio-1", "generation": 9, "expect": { "code": "FAILED_PRECONDITION", "reason": "stream-claimed" } },
+        { "expect_renderer": { "outputs": ["copa"] } },
+        { "rpc": "Get", "token": "tok-alice", "stream_id": "radio-1", "expect": { "code": "OK", "holder": "alice", "generation": 1 } }
+      ]
+    },
+    {
+      "id": "rule2-takeover-is-explicit",
+      "rule": "2",
+      "threat": "A second principal hijacks a live stream",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 7 }, "expect": { "code": "OK", "holder": "alice" } },
+        { "rpc": "Apply", "token": "tok-carol-takeover", "order": { "generation": 1, "outputs": [{ "id": "croccante", "url": "rtmps://croccante.internal/live", "key": "carol-key" }] }, "expect": { "code": "OK", "holder": "carol", "generation": 1 } },
+        { "expect_renderer": { "outputs": ["croccante"] } },
+        { "expect_log": "condell takeover rpc=apply stream=radio-1 previous_holder=alice" },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 8 }, "expect": { "code": "FAILED_PRECONDITION", "reason": "stream-claimed" } },
+        { "rpc": "Stop", "token": "tok-carol-takeover", "stream_id": "radio-1", "generation": 1, "expect": { "code": "OK", "state": "STANDBY" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule2-takeover-of-stop",
+      "rule": "2",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "expect": { "code": "OK", "holder": "alice" } },
+        { "rpc": "Stop", "token": "tok-carol-takeover", "stream_id": "radio-1", "generation": 0, "expect": { "code": "OK", "state": "STANDBY" } },
+        { "expect_log": "condell takeover rpc=stop stream=radio-1 previous_holder=alice" },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "rule2-holder-released-by-stop",
+      "rule": "2",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 3 }, "expect": { "code": "OK" } },
+        { "rpc": "Stop", "token": "tok-alice", "stream_id": "radio-1", "generation": 3, "expect": { "code": "OK", "state": "STANDBY" } },
+        { "expect_renderer": { "outputs": [] } },
+        { "rpc": "Get", "token": "tok-alice", "stream_id": "radio-1", "expect": { "code": "NOT_FOUND" } },
+        { "rpc": "Stop", "token": "tok-alice", "stream_id": "radio-1", "generation": 3, "expect": { "code": "NOT_FOUND" } },
+        { "rpc": "Apply", "token": "tok-bob", "expect": { "code": "OK", "holder": "bob", "generation": 1 } }
+      ]
+    },
+    {
+      "id": "rule2-holder-released-by-lease-expiry",
+      "rule": "2",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "lease_seconds": 30 }, "expect": { "code": "OK" } },
+        { "advance_seconds": 20 },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "lease_seconds": 30 }, "expect": { "code": "OK" } },
+        { "advance_seconds": 20 },
+        { "expect_renderer": { "outputs": ["copa"] } },
+        { "advance_seconds": 11 },
+        { "expect_renderer": { "outputs": [] } },
+        { "expect_log": "outcome=lease-expired" },
+        { "rpc": "Apply", "token": "tok-bob", "expect": { "code": "OK", "holder": "bob" } }
+      ]
+    },
+    {
+      "id": "max-streams-one",
+      "rule": "1-1",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "expect": { "code": "OK" } },
+        { "rpc": "Apply", "token": "tok-bob", "order": { "stream_id": "radio-2" }, "expect": { "code": "RESOURCE_EXHAUSTED", "reason": "capacity" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "stream_id": "radio-2" }, "expect": { "code": "RESOURCE_EXHAUSTED", "reason": "capacity" } },
+        { "expect_renderer": { "outputs": ["copa"] } }
+      ]
+    },
+    {
+      "id": "rule3-fencing",
+      "rule": "3",
+      "threat": "Replay of a captured Apply",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 5 }, "expect": { "code": "OK", "generation": 5 } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 5 }, "expect": { "code": "OK", "generation": 5 } },
+        { "expect_renderer": { "outputs": ["copa"], "syncs_with_new_tag": 1 } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 4 }, "expect": { "code": "FAILED_PRECONDITION", "reason": "stale-generation" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 5, "lease_seconds": 120 }, "expect": { "code": "FAILED_PRECONDITION", "reason": "generation-conflict" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 6, "outputs": [{ "id": "ice", "url": "icecast://copacabana.internal:8000/radio-1", "key": "source-password" }] }, "expect": { "code": "OK", "generation": 6 } },
+        { "expect_renderer": { "outputs": ["ice"], "syncs_with_new_tag": 2 } },
+        { "rpc": "Stop", "token": "tok-alice", "stream_id": "radio-1", "generation": 5, "expect": { "code": "FAILED_PRECONDITION", "reason": "stale-generation" } },
+        { "rpc": "Stop", "token": "tok-alice", "stream_id": "radio-1", "generation": 6, "expect": { "code": "OK" } }
+      ]
+    },
+    {
+      "id": "rule6-outputs-guard",
+      "rule": "6",
+      "threat": "A stolen token redirects outputs",
+      "config": { "CONDELL_OUTPUT_HOSTS": "copacabana.internal, Croccante.Internal" },
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "evil", "url": "rtmp://attacker.example/live", "key": "k" }] }, "expect": { "code": "PERMISSION_DENIED" } },
+        { "expect_renderer": { "outputs": [] } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "copa", "url": "rtmp://copacabana.internal/radio", "key": "k" }, { "id": "crocc", "url": "rtmps://croccante.internal:443/live", "key": "k2" }] }, "expect": { "code": "OK" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 2, "outputs": [{ "id": "copa", "url": "rtmp://copacabana.internal/radio", "key": "k" }, { "id": "evil", "url": "icecast://attacker.example:8000/x", "key": "k" }] }, "expect": { "code": "PERMISSION_DENIED" } },
+        { "expect_renderer": { "outputs": ["copa", "crocc"] } }
+      ]
+    },
+    {
+      "id": "read-own-streams-only",
+      "rule": "1-2",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "expect": { "code": "OK" } },
+        { "rpc": "Get", "token": "tok-bob", "stream_id": "radio-1", "expect": { "code": "NOT_FOUND" } },
+        { "rpc": "Get", "token": "tok-ops-admin", "stream_id": "radio-1", "expect": { "code": "OK", "holder": "alice" } },
+        { "rpc": "List", "token": "tok-alice", "expect": { "code": "OK", "streams": 1 } },
+        { "rpc": "List", "token": "tok-bob", "expect": { "code": "OK", "streams": 0 } },
+        { "rpc": "List", "token": "tok-bob", "all_holders": true, "expect": { "code": "PERMISSION_DENIED" } },
+        { "rpc": "List", "token": "tok-ops-admin", "all_holders": true, "expect": { "code": "OK", "streams": 1 } }
+      ]
+    },
+    {
+      "id": "invalid-orders",
+      "rule": "1-1",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "stream_id": "-bad" }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "stream_id": "p-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "role": 2 }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "render": { "web": { "url": "https://example.test" } } }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "render": null, "distribute": true }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": 0 }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "generation": -1 }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "lease_seconds": 29 }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "lease_seconds": 3601 }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": "21x" }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "srt://host:9000" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "rtmp://host/app?key=leak" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "rtmp://user:pass@host/app" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "not a url" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "icecast://host:8000/" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "rtmp://host/app" }, { "id": "a", "url": "rtmp://host/app2" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "bad id", "url": "rtmp://host/app" }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "rpc": "Apply", "token": "tok-alice", "order": { "outputs": [{ "id": "a", "url": "rtmp://host/app", "key_ref": { "provider": "unsupported", "secret_id": "x" } }] }, "expect": { "code": "INVALID_ARGUMENT" } },
+        { "expect_renderer": { "outputs": [] } }
+      ]
+    },
+    {
+      "id": "stream-id-hash-form-accepted",
+      "rule": "1-1",
+      "steps": [
+        { "rpc": "Apply", "token": "tok-alice", "order": { "stream_id": "p-0123456789abcdef", "labels": { "program": "a-very-long-alcantara-program-id" }, "fallback": { "url": "https://example.test/f.mp3", "sha256": "00" } }, "expect": { "code": "OK" } }
+      ]
+    }
+  ]
+}

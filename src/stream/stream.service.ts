@@ -1097,6 +1097,14 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * Sets the condell order's outputs in the running engine (gaulatti/palazzo#108-1); `payload` is the JSON that
+   * `palazzo.order_outputs` reads. It carries target keys, so it is never logged here or by the telnet client.
+   */
+  sendOrderOutputs(payload: string): Promise<string> {
+    return this.telnet.send(`palazzo.order_outputs ${payload}`);
+  }
+
   async clearProgramMaterial(): Promise<void> {
     await this.serializeOperation(async () => {
       // A clear must still clear when the reason cannot be journalled.

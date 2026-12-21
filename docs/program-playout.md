@@ -1,8 +1,9 @@
 # Program-scoped playout
 
 Palazzo exposes a private machine-to-machine surface under
-`/v1/programs/{programId}`. The configured `PROGRAM_ID` is the only accepted
-scope; another program returns 404.
+`/v1/programs/{programId}`. The current stream id is the only accepted scope:
+a held condell order's `stream_id`, else the configured `PROGRAM_ID`
+([condell.md](condell.md)); another program, or no stream at all, returns 404.
 
 ## Atomic song and recorded intro
 

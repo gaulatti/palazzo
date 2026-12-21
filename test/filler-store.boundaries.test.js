@@ -20,8 +20,12 @@ const asset = { id: 'audio', sha256: 'a'.repeat(64), downloadUrl: 'https://media
 const request = { commandId: 'prepare', assets: [asset] };
 
 test('filler configuration validates required scope and bitrate and keeps documented defaults', () => {
-  for (const config of [{}, { PROGRAM_ID: ' ' }, ...['0', '321', '1.5', 'bad'].map((BITRATE) => ({ PROGRAM_ID: 'station', BITRATE }))]) {
-    assert.throws(() => new FillerStoreService({ get: (key) => config[key] }, identityRelay), /PROGRAM_ID|BITRATE/);
+  for (const config of ['0', '321', '1.5', 'bad'].map((BITRATE) => ({ PROGRAM_ID: 'station', BITRATE }))) {
+    assert.throws(() => new FillerStoreService({ get: (key) => config[key] }, identityRelay), /BITRATE/);
+  }
+  // gaulatti/palazzo#108-2: PROGRAM_ID is optional; the store then waits for a condell order's stream id.
+  for (const config of [{}, { PROGRAM_ID: ' ' }]) {
+    assert.doesNotThrow(() => new FillerStoreService({ get: (key) => config[key] }, identityRelay));
   }
   const store = new FillerStoreService({ get: (key) => key === 'PROGRAM_ID' ? 'station' : undefined }, identityRelay);
   assert.equal(store.activePlaylistPath, '/run/palazzo/active-filler.m3u');

@@ -1,0 +1,11 @@
+{
+  "comment": "Fixed principals for a fake condell-authorizer (gaulatti/condell#1 #1-2): tokens are stored as SHA-256 hashes and map to a principal and its permissions. tok-revoked is a token the Authorizer no longer accepts.",
+  "tokens": {
+    "dde96f5b27b2298476b272c037dfd2cb5438e3495510c51035db1ef55f2994a4": { "principal_id": "alice", "permissions": ["condell:stream:apply", "condell:stream:stop", "condell:stream:read"] },
+    "6bae0362848af71bf9dde2924116bee5375e8a4da437494e3588dfee8b35d0cc": { "principal_id": "bob", "permissions": ["condell:stream:apply", "condell:stream:stop", "condell:stream:read"] },
+    "67ee8fadb684f29ea244b03176847c703c686b4b407cdabd3472601bc92c5539": { "principal_id": "carol", "permissions": ["condell:stream:apply", "condell:stream:stop", "condell:stream:read", "condell:stream:takeover"] },
+    "7efdcb2fb9a1d89e9f9cd237465714a40903186585a9a029d22c62277eebbf7c": { "principal_id": "ops", "permissions": ["condell:stream:read", "condell:stream:admin"] },
+    "6e6fe8e5c5591446b20e031d7d2e69b4ff0e5eae642fe34b08718d75fa9e06fe": { "principal_id": "obs", "permissions": ["condell:stream:publish"] }
+  },
+  "revoked": ["e721594b71155e7278c5e276710c1b271492d7165d3d13795c0b551b1c6dac25"]
+}

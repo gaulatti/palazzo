@@ -108,8 +108,17 @@ test('boots in reconciliation-required state without assuming prior success', ()
 });
 
 test('lifecycle validates configuration and command identity before any queue effect', async () => {
-  for (const config of [{ PROGRAM_ID: undefined }, { PROGRAM_ID: ' ' }, { LIFECYCLE_TRANSITION_TIMEOUT_MS: '0' }, { LIFECYCLE_TRANSITION_TIMEOUT_MS: '1.2' }]) {
-    assert.throws(() => fixture({ config }), /required|positive integer/);
+  for (const config of [{ LIFECYCLE_TRANSITION_TIMEOUT_MS: '0' }, { LIFECYCLE_TRANSITION_TIMEOUT_MS: '1.2' }]) {
+    assert.throws(() => fixture({ config }), /positive integer/);
+  }
+  // gaulatti/palazzo#108-2: PROGRAM_ID is optional; without it (and without a condell order) no program matches.
+  for (const config of [{ PROGRAM_ID: undefined }, { PROGRAM_ID: ' ' }]) {
+    const unscoped = fixture({ config }).service;
+    assert.equal(unscoped.programId, '');
+    assert.equal(unscoped.getState().programId, null);
+    for (const programId of ['', 'program-one']) {
+      assert.throws(() => unscoped.assertProgram(programId), (error) => error.getStatus() === 404);
+    }
   }
   const context = fixture({ config: { PALAZZO_INSTANCE_ID: undefined } });
   assert.equal(context.service.getState().instanceId, 'palazzo');

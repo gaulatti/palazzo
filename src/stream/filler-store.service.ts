@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { MediaRelay } from './media-relay';
+import { StreamIdentity } from './condell-identity';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -93,32 +94,45 @@ export interface FillerPublicState {
 @Injectable()
 export class FillerStoreService {
   readonly activePlaylistPath: string;
-  private readonly programRoot: string;
+  private readonly storeRoot: string;
   private readonly bitrateKbps: number;
   private readonly logger = new Logger(FillerStoreService.name);
-  private activeVersion: string | null = null;
-  private boundBy: FillerBoundBy | null = null;
   private bindingTail: Promise<void> = Promise.resolve();
-  private preparationState: FillerPublicState | null = null;
   private operationTail: Promise<void> = Promise.resolve();
+  private readonly states = new Map<string, {
+    activeVersion: string | null; boundBy: FillerBoundBy | null;
+    preparationState: FillerPublicState | null; preparedVersionCount: number; runningRecorded: boolean;
+  }>();
+  private state() {
+    const id = this.identity.current() ?? '';
+    let state = this.states.get(id);
+    if (!state) {
+      state = { activeVersion: null, boundBy: null, preparationState: null, preparedVersionCount: 0, runningRecorded: false };
+      this.states.set(id, state);
+    }
+    return state;
+  }
+  private get activeVersion() { return this.state().activeVersion; }
+  private set activeVersion(value: string | null) { this.state().activeVersion = value; }
+  private get boundBy() { return this.state().boundBy; }
+  private set boundBy(value: FillerBoundBy | null) { this.state().boundBy = value; }
+  private get preparationState() { return this.state().preparationState; }
+  private set preparationState(value: FillerPublicState | null) { this.state().preparationState = value; }
+  private get preparedVersionCount() { return this.state().preparedVersionCount; }
+  private set preparedVersionCount(value: number) { this.state().preparedVersionCount = value; }
+  private get runningRecorded() { return this.state().runningRecorded; }
+  private set runningRecorded(value: boolean) { this.state().runningRecorded = value; }
   private outcomes = { success: 0, failure: 0, conflict: 0 };
   private unknownModes = 0;
-  private preparedVersionCount = 0;
-  private runningRecorded = false;
 
   constructor(
     config: ConfigService,
     private readonly relay: MediaRelay,
+    private readonly identity: StreamIdentity = new StreamIdentity(config),
   ) {
-    const programId = config.get<string>('PROGRAM_ID')?.trim() ?? '';
-    if (!programId) throw new Error('PROGRAM_ID is required');
-    const root =
+    this.storeRoot =
       config.get<string>('RADIO_FILLER_STORE_DIR')?.trim() ||
       '/var/lib/palazzo/fillers';
-    this.programRoot = join(
-      root,
-      createHash('sha256').update(programId).digest('hex'),
-    );
     this.activePlaylistPath =
       config.get<string>('RADIO_FILLER_PLAYLIST_PATH')?.trim() ||
       '/run/palazzo/active-filler.m3u';
@@ -129,7 +143,35 @@ export class FillerStoreService {
     this.bitrateKbps = bitrate;
   }
 
-  async initialize(): Promise<void> {
+  /**
+   * The store is keyed by the current stream id (gaulatti/palazzo#108-2): the held condell order's, else PROGRAM_ID.
+   * With neither, an empty store under the hash of the empty id serves nothing, since no program route matches.
+   */
+  private get programRoot(): string {
+    return join(
+      this.storeRoot,
+      createHash('sha256')
+        .update(this.identity.current() ?? '')
+        .digest('hex'),
+    );
+  }
+
+  /**
+   * Called when an order's stream id starts or ends: the new stream's store exists and its prepared versions are
+   * counted. The bound filler stays bound, so the air never changes here.
+   */
+  useCurrentStream(): Promise<void> {
+    return this.enqueue(async () => {
+      await mkdir(this.programRoot, { recursive: true });
+      this.preparedVersionCount = await this.countPreparedVersions();
+    });
+  }
+
+  initialize() {
+    return this.identity.capture(() => this.initializeScoped())();
+  }
+
+  private async initializeScoped(): Promise<void> {
     await mkdir(this.programRoot, { recursive: true });
     await mkdir(join(this.activePlaylistPath, '..'), { recursive: true });
     const selected = await this.readActiveSelection();
@@ -180,7 +222,11 @@ export class FillerStoreService {
     return this.enqueue(() => this.prepareSerialized(version, request, key));
   }
 
-  async getPublicState(version: string): Promise<FillerPublicState> {
+  getPublicState(version: string) {
+    return this.identity.capture(() => this.getPublicStateScoped(version))();
+  }
+
+  private async getPublicStateScoped(version: string): Promise<FillerPublicState> {
     this.validateIdentifier(version, 'invalid-version');
     if (
       this.preparationState?.version === version &&
@@ -277,7 +323,11 @@ export class FillerStoreService {
     };
   }
 
-  async cleanup(retain = 3): Promise<void> {
+  cleanup(retain = 3) {
+    return this.identity.capture(() => this.cleanupScoped(retain))();
+  }
+
+  private async cleanupScoped(retain = 3): Promise<void> {
     const entries = await readdir(this.programRoot, { withFileTypes: true });
     const versions: Array<{ name: string; modified: number }> = [];
     for (const entry of entries) {
@@ -768,7 +818,7 @@ export class FillerStoreService {
   }
 
   private serializeBinding<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.bindingTail.then(operation, operation);
+    const result = this.bindingTail.then(this.identity.capture(operation));
     this.bindingTail = result.then(
       () => undefined,
       () => undefined,
@@ -810,7 +860,7 @@ export class FillerStoreService {
     await rename(temporary, path);
   }
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.operationTail.then(operation, operation);
+    const result = this.operationTail.then(this.identity.capture(operation));
     this.operationTail = result.then(
       () => undefined,
       () => undefined,

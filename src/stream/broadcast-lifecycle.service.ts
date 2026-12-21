@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { PlaybackTelemetryService } from './playback-telemetry.service';
 import { StreamService } from './stream.service';
 import { FillerStoreService } from './filler-store.service';
+import { StreamIdentity } from './condell-identity';
 
 type RequestedState = 'reconciliation-required' | 'running' | 'stopped';
 type ActualState =
@@ -35,34 +36,50 @@ interface CommandRecord {
 
 @Injectable()
 export class BroadcastLifecycleService {
-  readonly programId: string;
   readonly instanceId: string;
 
   private readonly logger = new Logger(BroadcastLifecycleService.name);
   private readonly transitionTimeoutMs: number;
   private readonly bootedAt = new Date().toISOString();
-  private requestedState: RequestedState = 'reconciliation-required';
-  private actualState: ActualState = 'reconciliation-required';
-  private transition: 'starting' | 'stopping' | null = null;
-  private lastSequence = 0;
-  private lastCommand: CommandRecord | null = null;
-  private readonly commands = new Map<string, CommandRecord>();
+  private readonly states = new Map<string, ReturnType<BroadcastLifecycleService['newState']>>();
   private commandTail: Promise<void> = Promise.resolve();
-  private timestamps = {
-    requestedAt: null as string | null,
-    transitionStartedAt: null as string | null,
-    readyAt: null as string | null,
-    stoppedAt: null as string | null,
-  };
+  private newState() {
+    return {
+      requestedState: 'reconciliation-required' as RequestedState,
+      actualState: 'reconciliation-required' as ActualState,
+      transition: null as 'starting' | 'stopping' | null,
+      lastSequence: 0, lastCommand: null as CommandRecord | null,
+      commands: new Map<string, CommandRecord>(),
+      timestamps: { requestedAt: null as string | null, transitionStartedAt: null as string | null,
+        readyAt: null as string | null, stoppedAt: null as string | null },
+    };
+  }
+  private state() {
+    const id = this.programId;
+    let state = this.states.get(id);
+    if (!state) { state = this.newState(); this.states.set(id, state); }
+    return state;
+  }
+  private get requestedState() { return this.state().requestedState; }
+  private set requestedState(value: ReturnType<BroadcastLifecycleService["newState"]>["requestedState"]) { this.state().requestedState = value; }
+  private get actualState() { return this.state().actualState; }
+  private set actualState(value: ReturnType<BroadcastLifecycleService["newState"]>["actualState"]) { this.state().actualState = value; }
+  private get transition() { return this.state().transition; }
+  private set transition(value: ReturnType<BroadcastLifecycleService["newState"]>["transition"]) { this.state().transition = value; }
+  private get lastSequence() { return this.state().lastSequence; }
+  private set lastSequence(value: ReturnType<BroadcastLifecycleService["newState"]>["lastSequence"]) { this.state().lastSequence = value; }
+  private get lastCommand() { return this.state().lastCommand; }
+  private set lastCommand(value: ReturnType<BroadcastLifecycleService["newState"]>["lastCommand"]) { this.state().lastCommand = value; }
+  private get commands() { return this.state().commands; }
+  private get timestamps() { return this.state().timestamps; }
 
   constructor(
     config: ConfigService,
     private readonly stream: StreamService,
     private readonly telemetry: PlaybackTelemetryService,
     private readonly fillerStore: FillerStoreService,
+    private readonly identity: StreamIdentity = new StreamIdentity(config),
   ) {
-    this.programId = config.get<string>('PROGRAM_ID')?.trim() ?? '';
-    if (!this.programId) throw new Error('PROGRAM_ID is required');
     this.instanceId =
       config.get<string>('PALAZZO_INSTANCE_ID')?.trim() || 'palazzo';
     const configuredTimeout = Number(
@@ -76,8 +93,16 @@ export class BroadcastLifecycleService {
     this.transitionTimeoutMs = configuredTimeout;
   }
 
+  /**
+   * The stream this lifecycle belongs to (gaulatti/palazzo#108-2): the held condell order's stream id, else
+   * PROGRAM_ID, else '' (no stream: every program route answers 404).
+   */
+  get programId(): string {
+    return this.identity.current() ?? '';
+  }
+
   assertProgram(programId: string): void {
-    if (programId !== this.programId) {
+    if (!this.programId || programId !== this.programId) {
       throw new NotFoundException('program not found');
     }
   }
@@ -102,7 +127,7 @@ export class BroadcastLifecycleService {
     }
     return {
       schemaVersion: 1,
-      programId: this.programId,
+      programId: this.programId || null,
       instanceId: this.instanceId,
       requestedState: this.requestedState,
       actualState: this.actualState,
@@ -415,7 +440,7 @@ export class BroadcastLifecycleService {
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.commandTail.then(operation, operation);
+    const result = this.commandTail.then(this.identity.capture(operation));
     this.commandTail = result.then(
       () => undefined,
       () => undefined,

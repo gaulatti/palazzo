@@ -13,10 +13,14 @@ import type { McpPlayback } from './mcp-tools';
 /** Fixed-length idempotency key (the service limits keys to 200 characters). */
 export const idempotencyKey = (playbackId: string) => `mcp-${createHash('sha256').update(playbackId).digest('hex').slice(0, 48)}`;
 /** The tools write through the REST routes' own code path (queueProgramSong, queueProgramInstant). */
-export const createPlayback = (lifecycle: BroadcastLifecycleService, stream: StreamService, programId = lifecycle.programId): McpPlayback => ({
-  programId: () => programId, state: () => lifecycle.getState(),
-  queueSong: (url, playbackId, title, artist) => queueProgramSong(lifecycle, stream, programId, idempotencyKey(playbackId), { song: { programId, url, playbackId, title, artist } }),
-  queueJingle: (url, playbackId) => queueProgramInstant(lifecycle, stream, programId, { url, playbackId, programId } as ProgramInstantPayload) });
+/** The program is read on every call: a condell order's stream id replaces PROGRAM_ID while it is held (#108-2). */
+export const createPlayback = (lifecycle: BroadcastLifecycleService, stream: StreamService): McpPlayback => {
+  const current = () => lifecycle.programId;
+  return {
+    programId: current, state: () => lifecycle.getState(),
+    queueSong: (url, playbackId, title, artist) => { const programId = current(); return queueProgramSong(lifecycle, stream, programId, idempotencyKey(playbackId), { song: { programId, url, playbackId, title, artist } }); },
+    queueJingle: (url, playbackId) => { const programId = current(); return queueProgramInstant(lifecycle, stream, programId, { url, playbackId, programId } as ProgramInstantPayload); } };
+};
 export const parseForm = (_request: unknown, payload: string, done: (error: null, body: unknown) => void) => done(null, Object.fromEntries(new URLSearchParams(payload)));
 const FORM = 'application/x-www-form-urlencoded';
 @Module({ imports: [StreamModule], controllers: [McpController], providers: [

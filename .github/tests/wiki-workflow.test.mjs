@@ -131,20 +131,36 @@ function fixture(t) {
   git(wikiDirectory, ['add', '.']); git(wikiDirectory, ['commit', '-qm', 'fixture: initial wiki']);
   git(wikiDirectory, ['remote', 'add', 'origin', remote]); git(wikiDirectory, ['push', '-qu', 'origin', 'HEAD:master']);
   const context = {repo: {owner: 'gaulatti', repo: 'palazzo'}, sha: git(sourceDirectory, ['rev-parse', 'HEAD']), runId: 42};
-  const f = {git, remote, sourceDirectory, wikiDirectory, context, config, deployment: 'success', requests: 0};
+  const f = {git, remote, sourceDirectory, wikiDirectory, context, config, deployment: 'success', requests: 0, protocol: [], batches: [], reviews: []};
   const method = Object.assign(async () => ({data: [{name: 'deploy', status: 'completed', conclusion: f.deployment}]}), {kind: 'jobs'});
   f.github = {rest: {actions: {getWorkflowRun: async () => ({data: {head_sha: f.context.sha, head_branch: 'main', path: '.github/workflows/deploy.yml'}}), listJobsForWorkflowRun: method}},
     paginate: async (endpoint, args) => {assert.equal(args.run_id, f.context.runId); return (await endpoint()).data;}};
   const source = snapshot({...f, repository: 'gaulatti/palazzo', revision: context.sha, runId: context.runId}).source;
   assert.equal(source['.github/scripts/wiki-deployment.cjs'], readFileSync(join(root, '.github/scripts/wiki-deployment.cjs'), 'utf8'), 'factual review receives the exact deployed deployment guard');
-  const sourceId = '.github/workflows/deploy.yml:L1';
   f.complete = async ({messages}) => {
     f.requests += 1;
     const input = JSON.parse(messages[1].content);
-    if (input.proposed_update) return {content: JSON.stringify({pages: {[input.proposed_update[0].path]: {source_id: sourceId, findings: '', supported: true}}})};
-    if (input.requested_page) return {content: JSON.stringify({path: input.requested_page, content: input.requested_page === 'Home.md' ? '# Palazzo\n[Deployment](Deployment)\nDocumentation follows the deployed source.\n' : '# Deployment\nDocumentation follows a successful deployment.\n'})};
+    if (input.proposed_update) {
+      assert.equal(input.proposed_update.length, 1, 'the engine reviews one complete page at a time');
+      const page = input.proposed_update[0];
+      f.protocol.push(`review:${page.path}`);
+      f.reviews.push({path: page.path, evidence: input.source_evidence});
+      assert.deepEqual(input.other_proposed_pages.map(other => other.path),
+        ['Home.md', 'Deployment.md'].filter(path => path !== page.path));
+      const sourceId = Object.keys(input.source_evidence).find(id => input.source_evidence[id].trim());
+      assert.ok(sourceId, 'each review must receive nonblank evidence from its own batch');
+      return {content: JSON.stringify({pages: {[page.path]: {source_id: sourceId, findings: '', supported: true}}})};
+    }
+    if (input.requested_page) {
+      f.protocol.push(`generate:${input.requested_page}`);
+      return {content: JSON.stringify({path: input.requested_page, content: input.requested_page === 'Home.md' ? '# Palazzo\n[Deployment](Deployment)\nDocumentation follows the deployed source.\n' : '# Deployment\nDocumentation follows a successful deployment.\n'})};
+    }
+    assert.deepEqual(Object.keys(input).sort(), ['identity', 'source', 'wiki'], 'unexpected provider request');
+    f.protocol.push('plan');
+    f.batches.push(input.source);
     return {content: JSON.stringify({pages: [{path: 'Home.md', reason: 'Keep navigation coordinated.'}, {path: 'Deployment.md', reason: 'Explain the deployed documentation workflow.'}]})};
   };
+  f.source = source;
   return f;
 }
 
@@ -158,7 +174,24 @@ test('the real pinned engine blocks model requests before unsuccessful deploymen
   f.deployment = 'success';
   const before = f.git(f.remote, ['rev-parse', 'master']);
   const bundle = await prepareWiki(f);
-  assert.equal(f.requests, 5, 'one plan, two page generations and two factual reviews through the provider boundary');
+  const pages = ['Home.md', 'Deployment.md'];
+  assert.ok(f.batches.length > 0);
+  assert.deepEqual(f.protocol, [
+    ...f.batches.map(() => 'plan'),
+    ...pages.map(path => `generate:${path}`),
+    ...pages.flatMap(path => f.batches.map(() => `review:${path}`)),
+  ], 'each source batch is planned once, each page generated once, and every page reviewed against every batch');
+  const evidence = batch => Object.fromEntries(Object.entries(batch).flatMap(([path, content]) =>
+    content.split('\n').map((line, index) => [`${path}:L${index + 1}`, line])));
+  const plannedFiles = f.batches.flatMap(batch => Object.keys(batch));
+  assert.equal(new Set(plannedFiles).size, plannedFiles.length, 'source files are planned once, without retries');
+  assert.deepEqual(Object.assign({}, ...f.batches), f.source, 'planning retains all deployed source files');
+  for (const path of pages) {
+    assert.deepEqual(f.reviews.filter(review => review.path === path).map(review => review.evidence),
+      f.batches.map(evidence), 'factual review receives the exact source lines from each planning batch');
+  }
+  assert.equal(f.requests, f.protocol.length, 'no hidden retries or unclassified provider calls');
+  const completedRequests = f.requests;
   assert.equal(bundle.source_sha, f.context.sha);
   assert.equal(bundle.deployment_run_id, 42);
   assert.equal(bundle.updates.length, 2);
@@ -175,7 +208,7 @@ test('the real pinned engine blocks model requests before unsuccessful deploymen
   f.git(f.wikiDirectory, ['checkout', '--detach', published.commit]);
   f.context.runId = 43;
   const repeated = await prepareWiki(f);
-  assert.equal(repeated.updates.length, 0); assert.equal(f.requests, 5, 'an already documented revision makes no further model request');
+  assert.equal(repeated.updates.length, 0); assert.equal(f.requests, completedRequests, 'an already documented revision makes no further model request');
   assert.equal((await publishWiki({...f, bundle: repeated})).alreadyDocumented, true);
   writeFileSync(join(f.wikiDirectory, 'Home.md'), '# Palazzo\nA concurrent human edit.\n');
   f.git(f.wikiDirectory, ['add', 'Home.md']); f.git(f.wikiDirectory, ['commit', '-qm', 'fixture: concurrent human edit']);

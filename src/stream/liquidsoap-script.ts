@@ -1832,5 +1832,53 @@ output.file.hls(
   [("stream", %ffmpeg(format="mpegts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")))],
   radio
 )
-`;
+${orderOutputsScript(options.bitrate)}`;
 }
+
+/**
+ * The condell order's outputs (gaulatti/palazzo#108-1), added and removed at run time through the command server, so
+ * the embedded Icecast and HLS outputs above are never restarted and no script reload happens. With no order there
+ * are none. `palazzo.order_outputs <json>` replaces the whole set unless its tag is the one already applied; an empty
+ * tag with no outputs removes them all. rtmp/rtmps targets carry AAC in FLV; icecast targets carry MP3 like the
+ * embedded mount. The JSON holds target keys, so nothing here logs it, its URLs or its passwords.
+ */
+const orderOutputsScript = (bitrate: number): string => `# gaulatti/palazzo#108: outputs from the condell order, beside the embedded ones.
+order_outputs_tag = ref("")
+order_outputs = ref([])
+def order_outputs_clear() =
+  list.iter(fun (stop) -> stop(), order_outputs())
+  order_outputs := []
+  order_outputs_tag := ""
+end
+def order_output_add(target) =
+  if target.kind == "rtmp" then
+    o = output.url(id="order_#{target.id}", url=target.url, %ffmpeg(format="flv", %audio(codec="aac", channels=2, samplerate=44100, b="128k")), radio)
+    order_outputs := list.add(fun () -> o.shutdown(), order_outputs())
+  else
+    o = output.icecast(id="order_#{target.id}", %mp3(bitrate=${bitrate}), host=target.host, port=target.port, password=target.password, mount=target.mount, radio)
+    order_outputs := list.add(fun () -> o.shutdown(), order_outputs())
+  end
+end
+server.register(
+  namespace="palazzo",
+  usage="order_outputs <json>",
+  description="Set the condell order's outputs; never logged",
+  "order_outputs",
+  fun (arg) ->
+    begin
+      try
+        let json.parse ({tag, outputs} : {tag: string, outputs: [{id: string, kind: string, url: string, host: string, port: int, mount: string, password: string}]}) = arg
+        if tag == order_outputs_tag() then
+          "unchanged"
+        else
+          order_outputs_clear()
+          list.iter(order_output_add, outputs)
+          order_outputs_tag := tag
+          "ok"
+        end
+      catch _ do
+        "invalid"
+      end
+    end
+)
+`;

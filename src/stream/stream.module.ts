@@ -10,6 +10,10 @@ import { BroadcastLifecycleService } from './broadcast-lifecycle.service';
 import { FillerStoreService } from './filler-store.service';
 import { MediaRelay } from './media-relay';
 import { McpMetrics } from '../mcp/mcp-metrics';
+import { StreamIdentity } from './condell-identity';
+import { CondellControl } from './condell-control';
+import { CondellServer, createCondellControl } from './condell-server';
+import { ConfigService } from '@nestjs/config';
 
 /**
  * Stream feature module.
@@ -24,11 +28,18 @@ import { McpMetrics } from '../mcp/mcp-metrics';
   providers: [
     MediaRelay,
     McpMetrics,
+    StreamIdentity,
     PlaybackTelemetryService,
     FillerStoreService,
     StreamService,
     ProgramMonitorService,
     BroadcastLifecycleService,
+    {
+      provide: CondellControl,
+      inject: [ConfigService, StreamService, StreamIdentity, FillerStoreService],
+      useFactory: createCondellControl,
+    },
+    CondellServer,
     { provide: APP_INTERCEPTOR, useClass: MetricsInterceptor },
   ],
   exports: [StreamService, PlaybackTelemetryService, FillerStoreService, BroadcastLifecycleService, McpMetrics],
