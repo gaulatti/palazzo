@@ -501,6 +501,7 @@ export class StreamService implements OnModuleInit, OnModuleDestroy {
 
     const script = buildLiquidsoapScript({
       telnetPort: this.telnetPort,
+      icecastHost: this.config.get<string>("ICECAST_HOST") || undefined,
       icecastPort: port,
       icecastPassword: password,
       liveSourceAuthUrl: this.config.get<string>("LIVE_SOURCE_AUTH_URL") || undefined,

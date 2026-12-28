@@ -1,5 +1,7 @@
 export interface LiquidsoapScriptOptions {
   telnetPort: number;
+  /** Where Icecast listens. Default 127.0.0.1: the same container (gaulatti/palazzo#91). */
+  icecastHost?: string;
   icecastPort: number;
   icecastPassword: string;
   /** Optional Alcántara source-auth endpoint. When absent, only the shared credential is accepted. */
@@ -1792,7 +1794,7 @@ server.register(
 icecast_output = output.icecast(
   id="icecast_output",
   %mp3(bitrate=${options.bitrate}),
-  host="127.0.0.1", port=${options.icecastPort},
+  host="${liqString(options.icecastHost ?? "127.0.0.1")}", port=${options.icecastPort},
   password="${liqString(options.icecastPassword)}",
   mount="${liqString(options.mount)}",
   name="${liqString(options.streamName)}",
@@ -1814,7 +1816,7 @@ icecast_output.on_disconnect(
 output.icecast(
   id="aac_icecast_output",
   %ffmpeg(format="adts", %audio(codec="aac", channels=2, samplerate=44100, b="48k")),
-  host="127.0.0.1", port=${options.icecastPort},
+  host="${liqString(options.icecastHost ?? "127.0.0.1")}", port=${options.icecastPort},
   password="${liqString(options.icecastPassword)}",
   mount="${liqString(options.mount)}.aac",
   name="${liqString(options.streamName)}",

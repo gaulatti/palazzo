@@ -62,7 +62,7 @@ test('publishes the Modo Italiano listener through the Palazzo stream', () => {
 
 test('keeps every deployment container log local and bounded', () => {
   assertBoundedLocalLogging(workflow, 2);
-  assertBoundedLocalLogging(deployScript, 2);
+  assertBoundedLocalLogging(deployScript, 3); // candidate, engine and the Icecast container
   assertBoundedLocalLogging(runtimeCheck, 1);
   assert.match(compose, /logging:\s+driver: local/);
   assert.match(compose, /max-size: "10m"/);

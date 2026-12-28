@@ -26,7 +26,7 @@ export class ProgramMonitorService {
     return new Promise((resolve, reject) => {
       let responded = false;
       const upstream = request({
-        hostname: "127.0.0.1",
+        hostname: this.config.get<string>("ICECAST_HOST") || "127.0.0.1",
         port: Number(this.config.get("ICECAST_PORT") ?? 8000),
         path: this.config.get<string>("ICECAST_MOUNT") ?? "/stream",
         method: "GET",

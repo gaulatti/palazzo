@@ -532,3 +532,22 @@ test("adds an AAC-LC mount and HLS output that carry the same metadata as the MP
   assert.ok(script.indexOf("icecast_output.on_disconnect") < script.indexOf('id="aac_icecast_output"'));
   assert.ok(script.indexOf('id="aac_icecast_output"') < script.indexOf("output.file.hls("));
 });
+
+// gaulatti/palazzo#91: Icecast may be another container; the default stays this one.
+test("both Icecast outputs source to the configured host, 127.0.0.1 by default", () => {
+  const options = {
+    telnetPort: 14000,
+    icecastPort: 8000,
+    icecastPassword: "secret",
+    mount: "/stream",
+    streamName: "Palazzo",
+    genre: "Various",
+    bitrate: 128,
+    fillerPlaylistPath: "/run/palazzo/active-filler.m3u",
+  };
+  const local = buildLiquidsoapScript(options);
+  assert.equal(local.split('host="127.0.0.1", port=8000,').length - 1, 2);
+  const split = buildLiquidsoapScript({ ...options, icecastHost: "palazzo-icecast" });
+  assert.equal(split.split('host="palazzo-icecast", port=8000,').length - 1, 2);
+  assert.doesNotMatch(split, /host="127\.0\.0\.1", port=8000,/);
+});

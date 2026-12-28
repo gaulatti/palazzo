@@ -13,6 +13,20 @@ PASS="${ICECAST_SOURCE_PASSWORD:-palazzo-source}"
 # The mount Liquidsoap publishes to (stream.service.ts reads the same ICECAST_MOUNT); the fallback mount covers it.
 ICECAST_MOUNT="${ICECAST_MOUNT:-/stream}"
 
+# Where Icecast runs (gaulatti/palazzo#91). By default it runs in this container, next to the engine. In production it
+# runs in its own long-lived container (PALAZZO_ROLE=icecast, same image) and the engine container reaches it at
+# ICECAST_HOST, so replacing the engine does not close a listener's connection: Icecast moves them to /fallback and
+# back when the new engine connects.
+ICECAST_HOST="${ICECAST_HOST:-127.0.0.1}"
+PALAZZO_ROLE="${PALAZZO_ROLE:-all}"
+
+# Engine only: Icecast is another container. The HLS directory is a volume both mount.
+if [ "$PALAZZO_ROLE" != icecast ] && [ "$ICECAST_HOST" != 127.0.0.1 ] && [ "$ICECAST_HOST" != localhost ]; then
+    mkdir -p /usr/share/icecast2/web/hls
+    echo "Icecast is at ${ICECAST_HOST}:${ICECAST_PORT}; not started here"
+    exec "$@"
+fi
+
 # Write Icecast config — all authentication uses the same password
 # and CORS is wide-open so browser-based clients can connect.
 cat > /etc/icecast2/icecast.xml << EOF
@@ -80,6 +94,12 @@ mkdir -p /usr/share/icecast2/web/hls
 # while Liquidsoap restarts. It is not a Liquidsoap output, so it survives the Liquidsoap child. The loop retries
 # until Icecast accepts the source (it is not up yet) and starts it again if it exits.
 while true; do ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i /app/station-loop.mp3 -c copy -content_type audio/mpeg -f mp3 icecast://source:${PASS}@127.0.0.1:${ICECAST_PORT}/fallback; sleep 1; done &
+
+# Icecast only: it is this container's main process, and no API or engine starts.
+if [ "$PALAZZO_ROLE" = icecast ]; then
+    echo "Icecast only, on port ${ICECAST_PORT}"
+    exec icecast2 -c /etc/icecast2/icecast.xml
+fi
 
 # Start Icecast in the background.
 icecast2 -c /etc/icecast2/icecast.xml -b
