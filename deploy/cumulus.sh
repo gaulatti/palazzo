@@ -47,6 +47,10 @@ cleanup_candidate() {
 }
 trap cleanup_candidate EXIT
 
+# The candidate runs its own, private Icecast: the entrypoint sees no ICECAST_HOST and starts one. Node is then given
+# production's ICECAST_HOST, which --add-host points at the candidate itself, so the script the candidate checks is
+# byte for byte the one production runs and the shared cache is warm when production starts (gaulatti/palazzo#74).
+# With a different host in the script, the first release with palazzo-icecast compiled it cold: 41 s to ready.
 docker run -d --name palazzo-candidate \
   --network broadcast-control \
   --volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap \
@@ -60,7 +64,8 @@ docker run -d --name palazzo-candidate \
   -e ICECAST_PORT=8000 \
   -e ICECAST_SOURCE_PASSWORD="$icecast_source_password" \
   -e RTMP_URL=rtmp://0.0.0.0:1935/live/contribution \
-  "$image"
+  --add-host palazzo-icecast:127.0.0.1 \
+  "$image" env ICECAST_HOST=palazzo-icecast node dist/main.js
 
 candidate_ready=false
 for _ in $(seq 1 45); do

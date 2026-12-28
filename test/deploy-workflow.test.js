@@ -157,7 +157,9 @@ test('an engine release keeps the Icecast container and replaces it only when it
   assert.match(script, /index \.Config\.Labels "palazzo\.icecast-rev"/);
   assert.match(script, /PALAZZO_ICECAST_KEPT/);
   const candidate = script.slice(script.indexOf('docker run -d --name palazzo-candidate'), script.indexOf('candidate_ready=false'));
-  assert.doesNotMatch(candidate, /ICECAST_HOST|-p /);
+  // The candidate checks production's script (same Icecast host in it) against its own Icecast, and publishes nothing.
+  assert.doesNotMatch(candidate, /-e ICECAST_HOST|-e PALAZZO_ROLE|-p /);
+  assert.match(candidate, /--add-host palazzo-icecast:127\.0\.0\.1 \\\n {2}"\$image" env ICECAST_HOST=palazzo-icecast node dist\/main\.js\n/);
   // The old engine stops before a replaced Icecast takes port 8000, and a failure puts both back.
   const order = ['docker stop palazzo\n', 'docker rename palazzo-icecast-next palazzo-icecast', 'docker rename palazzo-next palazzo'].map((line) => script.indexOf(line));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
