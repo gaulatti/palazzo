@@ -120,7 +120,8 @@ test('the candidate and production share the Liquidsoap script cache', async () 
   const mount = '--volume palazzo-liquidsoap-cache:/root/.cache/liquidsoap';
   for (const file of ['deploy/cumulus.sh', '.github/workflows/deploy.yml']) {
     const text = await readFile(join(process.cwd(), file), 'utf8');
-    const runs = text.split(/docker (?:run -d|create) --name /).slice(1);
+    // The engine containers: palazzo-icecast-next runs Icecast only and has no script to cache (gaulatti/palazzo#91).
+    const runs = text.split(/docker (?:run -d|create) --name /).slice(1).filter((run) => !run.startsWith('palazzo-icecast-next'));
     assert.equal(runs.length, 2, file);
     for (const run of runs) assert.ok(run.slice(0, run.search(/"\$(image|IMAGE)"/)).includes(mount), `${file}: ${run.split(/\s/)[0]}`);
   }
@@ -138,4 +139,30 @@ test('the replacement is created before the old container stops and starts after
   ].map((step) => script.indexOf(step));
   assert.ok(order.every((at) => at !== -1), String(order));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+// gaulatti/palazzo#91: Icecast is its own long-lived container, so an engine release leaves listeners connected.
+test('an engine release keeps the Icecast container and replaces it only when its revision changed', async () => {
+  const script = await readFile(join(process.cwd(), 'deploy', 'cumulus.sh'), 'utf8');
+  const engine = script.slice(script.indexOf('docker create --name palazzo-next'), script.indexOf('if [ "$replace_icecast" = true ]; then\n  docker create'));
+  assert.doesNotMatch(engine, /-p 127\.0\.0\.1:8000:8000/, 'the engine no longer publishes the Icecast port');
+  assert.match(engine, /-e ICECAST_HOST=palazzo-icecast \\\n/);
+  assert.match(engine, /--volume palazzo-hls:\/usr\/share\/icecast2\/web\/hls \\\n/);
+  const icecast = script.slice(script.indexOf('docker create --name palazzo-icecast-next'), script.indexOf('rollback_available=false'));
+  for (const argument of ['-p 127.0.0.1:8000:8000', '-e PALAZZO_ROLE=icecast', '--label "palazzo.icecast-rev=$icecast_rev"', '--volume palazzo-hls:/usr/share/icecast2/web/hls', '--restart=always']) {
+    assert.ok(icecast.includes(argument), argument);
+  }
+  // Kept when the running one has the image's revision; the candidate still runs its own, private Icecast.
+  assert.match(script, /icecast_rev="\$\(docker run --rm --entrypoint cat "\$image" \/app\/icecast\.rev\)"/);
+  assert.match(script, /index \.Config\.Labels "palazzo\.icecast-rev"/);
+  assert.match(script, /PALAZZO_ICECAST_KEPT/);
+  const candidate = script.slice(script.indexOf('docker run -d --name palazzo-candidate'), script.indexOf('candidate_ready=false'));
+  assert.doesNotMatch(candidate, /ICECAST_HOST|-p /);
+  // The old engine stops before a replaced Icecast takes port 8000, and a failure puts both back.
+  const order = ['docker stop palazzo\n', 'docker rename palazzo-icecast-next palazzo-icecast', 'docker rename palazzo-next palazzo'].map((line) => script.indexOf(line));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.ok(order.every((at) => at !== -1));
+  const restore = script.slice(script.indexOf('restore_previous() {'), script.indexOf('if docker inspect palazzo >/dev/null 2>&1; then\n  # The engine stops here'));
+  assert.ok(restore.indexOf('docker rm -f palazzo-icecast') < restore.indexOf('docker start palazzo\n'), 'the new Icecast frees port 8000 before the old engine starts');
+  assert.equal(script.split('restore_previous\n').length - 1, 3, 'every failure after the stop restores');
 });

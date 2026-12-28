@@ -99,6 +99,18 @@ before it stops the old container and `PALAZZO_READY` when the new one passes it
 transport check (polled every 0.5 s); the difference is the window in which the
 stream is down, and it is in the deploy job's log.
 
+In production Icecast runs in its own container, `palazzo-icecast`, from the
+same image (`PALAZZO_ROLE=icecast`), and the engine container reaches it at
+`ICECAST_HOST`. A release replaces the engine only: listeners on `/stream`
+stay connected and hear the fallback loop until the new engine connects
+(`PALAZZO_ICECAST_KEPT` in the deploy log). `palazzo-icecast` is replaced only
+when its configuration or the fallback loop changed (`/app/icecast.rev` in the
+image), or when it is missing or stopped; that release prints
+`PALAZZO_ICECAST_REPLACED` and disconnects listeners once. `/stream.aac` has
+no fallback mount, so its listeners reconnect on every release, and HLS pauses
+until the engine is back. Without `ICECAST_HOST` the image runs both in one
+container, as `compose.yml` and the deployment candidate do.
+
 For a failed Cumulus deployment, the GitHub Actions job shows SSM remote stdout
 and stderr as separate lines and annotates the remote exit code. A missing
 deployment token is reported by name without showing its value.

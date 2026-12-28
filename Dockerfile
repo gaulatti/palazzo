@@ -52,6 +52,10 @@ RUN ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_ra
 COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh
 
+# What the Icecast container runs: its configuration and the fallback loop. The deploy replaces that container only
+# when this value changes, so an engine-only release leaves listeners connected (gaulatti/palazzo#91).
+RUN cat /app/docker-entrypoint.sh /app/station-loop.mp3 | sha256sum | cut -c1-16 > /app/icecast.rev
+
 EXPOSE 3100 8000
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

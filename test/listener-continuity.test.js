@@ -47,7 +47,8 @@ test("the fallback feeder is a respawn loop targeting /fallback on the source pa
 test("the feeder starts before icecast2 and the Node process takes over after", () => {
   const feederAt = entrypoint.indexOf("while true; do ffmpeg");
   const startAt = entrypoint.indexOf("icecast2 -c /etc/icecast2/icecast.xml -b");
-  const execAt = entrypoint.indexOf('exec "$@"');
+  // The last one: an engine whose Icecast is another container execs earlier, before any of this (gaulatti/palazzo#91).
+  const execAt = entrypoint.lastIndexOf('exec "$@"');
   assert.notEqual(feederAt, -1);
   assert.ok(feederAt < startAt, "feeder is started before icecast2 -b");
   assert.ok(startAt < execAt, "icecast2 starts before the Node exec");
@@ -67,4 +68,21 @@ test("the Dockerfile generates the 30 s station loop at build time", () => {
 
 test("no binary station loop is committed", () => {
   assert.doesNotMatch(dockerfile, /COPY[^\n]*station-loop/);
+});
+
+// gaulatti/palazzo#91: one image, three ways to run it.
+test("the image runs Icecast only, the engine only, or both", () => {
+  assert.match(entrypoint, /^ICECAST_HOST="\$\{ICECAST_HOST:-127\.0\.0\.1\}"$/m);
+  assert.match(entrypoint, /^PALAZZO_ROLE="\$\{PALAZZO_ROLE:-all\}"$/m);
+  // Engine only: no Icecast configuration, feeder or daemon before the Node exec.
+  const engineOnly = entrypoint.slice(entrypoint.indexOf('if [ "$PALAZZO_ROLE" != icecast ] && [ "$ICECAST_HOST" != 127.0.0.1 ]'), entrypoint.indexOf("cat > /etc/icecast2/icecast.xml"));
+  assert.match(engineOnly, /mkdir -p \/usr\/share\/icecast2\/web\/hls\n/);
+  assert.match(engineOnly, /exec "\$@"\nfi\n/);
+  assert.doesNotMatch(engineOnly, /icecast2 -c|ffmpeg/);
+  // Icecast only: the feeder is running, Icecast is the main process, and Node never starts.
+  const icecastOnlyAt = entrypoint.indexOf('if [ "$PALAZZO_ROLE" = icecast ]; then');
+  assert.ok(entrypoint.indexOf("while true; do ffmpeg") < icecastOnlyAt);
+  assert.match(entrypoint.slice(icecastOnlyAt), /^    exec icecast2 -c \/etc\/icecast2\/icecast\.xml\nfi\n/m);
+  assert.ok(icecastOnlyAt < entrypoint.indexOf("icecast2 -c /etc/icecast2/icecast.xml -b"));
+  assert.match(dockerfile, /^RUN cat \/app\/docker-entrypoint\.sh \/app\/station-loop\.mp3 \| sha256sum \| cut -c1-16 > \/app\/icecast\.rev$/m);
 });
