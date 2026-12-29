@@ -43,6 +43,7 @@ export class McpController {
   @Post('register') register(@Body() body: unknown, @Res() reply: Reply) { return send(reply, this.oauth.register(body)); }
   @Get('oauth/authorize') authorize(@Query() query: Q, @Res() reply: Reply) { return send(reply, this.oauth.authorize(query)); }
   @Post('oauth/authorize') consent(@Body() body: unknown, @Headers('cookie') cookie: string, @Res() reply: Reply) { return send(reply, this.oauth.consent(body, cookie)); }
+  @Get('oauth/consent') continueConsent(@Query('continue') continuation: string, @Headers('cookie') cookie: string, @Res() reply: Reply) { return send(reply, this.oauth.continueConsent(continuation, cookie)); }
   @Get('oauth/callback') async callback(@Query() query: Q, @Headers('cookie') cookie: string, @Res() reply: Reply) { return send(reply, await this.oauth.callback(query, cookie)); }
   @Post('oauth/token') async token(@Body() body: unknown, @Res() reply: Reply) { return send(reply, await this.oauth.token(body)); }
 }

@@ -116,24 +116,28 @@ test('token rejects a wrong verifier, wrong redirect, wrong grant and a failed e
   assert.equal((await service.token(undefined)).status, 400);
 });
 
-test('https callbacks get consent with a Strict cookie and HMAC, then go to Cognito', async () => {
+test('https callbacks get pinned consent and same-origin continuation then go to Cognito', async () => {
   const { service } = make();
   const res = service.authorize(query('https://claude.ai/cb'));
   assert.equal(res.status, 200);
   assert.match(res.headers['Set-Cookie'], /SameSite=Strict/);
   assert.equal(res.headers['Cache-Control'], 'no-store');
-  const field = (name) => new RegExp(`name="${name}" value="([^"]+)"`).exec(res.html)[1];
-  const body = { pending: field('pending'), mac: field('mac'), bind: field('bind') };
+  assert.match(res.html, /<main data-kind="consent">/);
+  assert.match(res.html, /<strong>claude\.ai<\/strong> is asking to use Palazzo as you\./);
+  assert.doesNotMatch(res.html, /<script|<form|<input/i);
+  assert.doesNotMatch(res.html, /(?:src|href)=["']https?:/i);
+  const continuation = /href="\/oauth\/consent\?continue=([A-Za-z0-9_-]+)"/.exec(res.html)[1];
   const cookie = cookieOf(res);
+  const body = service.continuations.get(continuation).body;
   assert.equal(service.consent({ ...body, mac: 'x'.repeat(43) }, cookie).status, 400);
   assert.equal(service.consent(body, undefined).status, 400);
   assert.equal(service.consent({ ...body, bind: 'other' }, cookie).status, 400);
   assert.equal(service.consent({ ...body, pending: undefined }, cookie).status, 400);
-  const go = service.consent(body, cookie);
+  const go = service.continueConsent(continuation, cookie);
   assert.equal(go.status, 303);
-  assert.equal(service.consent(body, cookie).status, 400);
+  assert.equal(service.continueConsent(continuation, cookie).status, 400);
   const state = new URL(go.headers.Location).searchParams.get('state');
-  const cb = await service.callback({ state, code: 'c' }, `palazzo_oauth_bind=${body.bind}`);
+  const cb = await service.callback({ state, code: 'c' }, cookieOf(go));
   assert.equal(new URL(cb.headers.Location).origin, 'https://claude.ai');
 });
 
@@ -141,6 +145,15 @@ test('the stores are bounded', async () => {
   const { service } = make();
   for (let i = 0; i < STORE_MAX + 5; i++) service.authorize(query(LOOP));
   assert.equal(service.pending.size, STORE_MAX);
+});
+
+test('consent continuations are bounded and expire with the pending sign-ins', () => {
+  const { service, clock } = make();
+  for (let i = 0; i < STORE_MAX + 5; i++) service.authorize(query('https://claude.ai/cb'));
+  assert.equal(service.continuations.size, STORE_MAX);
+  clock.t += 10 * 60_000;
+  service.authorize(query('https://claude.ai/cb'));
+  assert.equal(service.continuations.size, 1);
 });
 
 test('the default Cognito exchange posts the code and reads the access token', async (t) => {

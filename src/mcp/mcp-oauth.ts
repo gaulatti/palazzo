@@ -40,6 +40,7 @@ const redirect = (to: string, params: Record<string, string | undefined>) => {
 export class McpOAuthService {
   private readonly pending = new Map<string, Entry>();
   private readonly codes = new Map<string, Entry>();
+  private readonly continuations = new Map<string, { body: { pending: string; mac: string; bind: string }; createdAt: number }>();
   private readonly secret = randomBytes(32);
   private readonly exchange: (code: string, redirectUri: string) => Promise<string>;
   constructor(private readonly metrics: McpMetrics, exchange?: McpOAuthService['exchange'], private readonly now = Date.now, private readonly cognito = cognitoFromEnv()) {
@@ -84,7 +85,10 @@ export class McpOAuthService {
     const consent = url.protocol === 'https:' ? id() : undefined;
     const key = this.put(this.pending, PENDING_TTL, { redirectUri, challenge, createdAt: this.now(), state: typeof state === 'string' ? state : undefined, bindHash: sha(bind), consent });
     if (!consent) return this.done('authorize', true, this.toUpstream(key, bind));
-    const html = consentPage(url.hostname, { pending: key, mac: this.mac(consent, key).toString('base64url'), bind });
+    for (const [handle, value] of this.continuations) if (value.createdAt <= this.now() - PENDING_TTL || this.continuations.size >= STORE_MAX) this.continuations.delete(handle);
+    const continuation = id();
+    this.continuations.set(continuation, { body: { pending: key, mac: this.mac(consent, key).toString('base64url'), bind }, createdAt: this.now() });
+    const html = consentPage(url.hostname, `/oauth/consent?continue=${continuation}`);
     return this.done('consent', true, { status: 200, html,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': `palazzo_oauth_consent=${consent}; HttpOnly; Secure; SameSite=Strict; Path=/oauth; Max-Age=600` } });
   }
@@ -97,6 +101,14 @@ export class McpOAuthService {
       this.now() - entry.createdAt >= PENDING_TTL) return this.done('consent', false, bad('consent could not be verified'));
     entry.consent = undefined;
     return this.done('consent', true, this.toUpstream(key, body.bind));
+  }
+  /** GET continuation for the pinned consent link; its opaque handle resolves to POST fields server-side. */
+  continueConsent(handle: unknown, cookieHeader?: string): OAuthResponse {
+    const key = String(handle);
+    const stored = this.continuations.get(key);
+    this.continuations.delete(key);
+    if (!stored || this.now() - stored.createdAt >= PENDING_TTL) return this.consent({}, cookieHeader);
+    return this.consent(stored.body, cookieHeader);
   }
   async callback(query: Record<string, unknown>, cookieHeader?: string): Promise<OAuthResponse> {
     const [entry, bind] = [this.take(this.pending, PENDING_TTL, query.state), cookie(cookieHeader, 'palazzo_oauth_bind')];
